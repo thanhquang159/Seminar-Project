@@ -223,3 +223,37 @@
 - Hành vi Service Worker khác nhau giữa trình duyệt, đặc biệt Safari iOS: bắt buộc thử thiết bị thật.
 - GPS giả lập không phản ánh nhiễu thật: cần thực địa.
 - Bộ test thường không tự tạo schema PostgreSQL; E2E phải dùng database riêng có hậu tố `_e2e`, đã provision schema và role `ADMIN`.
+
+## 11. Kiểm duyệt thực đơn Owner (FR-OWN-005, BR-004)
+
+- `tests_postgres/test_owner_menus.py`: chặn API ghi trực tiếp, yêu cầu đăng nhập
+  và Owner đã duyệt; kiểm tra tên, giá, mã trùng/mã ngoài quán, phiên bản cũ,
+  route duyệt không bị đăng ký trùng và không bỏ qua menu trong cập nhật POI.
+- `tests_postgres/test_menu_review_database.py`: HTTP + PostgreSQL thật; gửi,
+  chờ duyệt, duyệt/từ chối, tự duyệt, quán khác, gửi trùng, đề xuất lỗi thời;
+  thêm/sửa/xóa món và xóa toàn bộ menu. Xác nhận menu công khai không đổi trước
+  khi duyệt; kiểm tra lịch sử, lý do, thông báo, audit, trạng thái công khai POI.
+  Xác nhận duyệt menu không được tính là duyệt nội dung chính của POI.
+  Dữ liệu thử được rollback bằng transaction ngoài.
+- `OwnerMenuManagement.test.tsx`: bản nháp không ghi menu trực tiếp; gửi đúng
+  submission, hiển thị lỗi, chặn món chưa lưu và tách bản nháp giữa các quán.
+- `OwnerApp.test.tsx`: form quán mới hiển thị phần thực đơn tùy chọn; thêm/xóa
+  món, gửi menu trong cùng submission, bỏ qua dòng trống, chặn thiếu tên và
+  giá âm, giữ dữ liệu khi gửi lỗi, khóa tài khoản chưa duyệt. Form cập nhật
+  quán đã có dẫn tới `/owner/menu` và không gửi kèm menu trong cập nhật POI.
+- `OwnerApprovals.test.tsx`: Admin xem menu trước/sau, giá, mô tả, tình trạng
+  phục vụ; thông báo đúng cho duyệt menu; nội dung và URL ảnh không thực thi mã.
+
+Chạy từ thư mục `backend` với Python 3.12 và các dependency đã cài:
+
+```powershell
+python -m pytest -q
+python -m pytest tests_postgres/test_menu_review_database.py tests_postgres/test_owner_submission_database.py tests_postgres/test_publication_database.py --run-publication-db -q
+```
+
+Chạy từ thư mục `frontend`:
+
+```powershell
+npm test
+npm run build
+```

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, apiText } from "./api";
 import { apiErrorMessage } from "./apiErrors";
+import MenuReviewPreview, { type ReviewMenu } from "./MenuReviewPreview";
 
 interface DonDangKy {
   username: string;
@@ -15,6 +16,9 @@ interface SubmissionChoDuyet {
   can_approve?: boolean;
   approval_blockers?: string[];
   data: {
+    scope?: "menu";
+    menus?: ReviewMenu[];
+    previous_menus?: ReviewMenu[];
     address_line?: string;
     lat?: number;
     lng?: number;
@@ -109,6 +113,7 @@ export default function OwnerApprovals({
     label: string,
     body?: object,
     poiApproved = false,
+    menuOnly = false,
   ) => {
     if (processing.current) return;
     processing.current = true;
@@ -131,7 +136,9 @@ export default function OwnerApprovals({
         return;
       }
       setThongBaoDuyet(
-        poiApproved
+        menuOnly
+          ? "Đã duyệt và áp dụng thực đơn. Trạng thái công khai của POI được giữ nguyên."
+          : poiApproved
           ? "Đã duyệt nội dung. POI chưa công khai: mở Quản lý POI, chuẩn bị English + Audio, kiểm tra điều kiện rồi bấm Công khai."
           : `${label} thành công.`,
       );
@@ -182,6 +189,7 @@ export default function OwnerApprovals({
       "Duyệt quán",
       undefined,
       true,
+      choDuyet.find((submission) => submission.id === id)?.data.scope === "menu",
     );
   };
 
@@ -313,7 +321,7 @@ export default function OwnerApprovals({
       <div className="approval-section mt-lg">
         <div className="spread">
           <h4 className="approval-subtitle">
-            2. Quán ăn gửi lên chờ duyệt tạo POI
+            2. Nội dung POI và thực đơn chờ duyệt
           </h4>
           <span className="badge badge--neutral">{choDuyet.length} quán</span>
         </div>
@@ -342,7 +350,7 @@ export default function OwnerApprovals({
                           {reason}
                         </p>
                       ))}
-                      <div className="muted mt-xs">
+                      <div className="muted mt-xs" hidden={s.data.scope === "menu"}>
                         {s.data.address_line || "Chưa có địa chỉ"} ·{" "}
                         {typeof s.data.lat === "number" &&
                         typeof s.data.lng === "number"
@@ -371,14 +379,12 @@ export default function OwnerApprovals({
                           Hình ảnh đính kèm: {s.data.images.length}/8
                         </div>
                       )}
-                      {s.data.menu && (
-                        <div className="muted mt-xs">
-                          {s.data.menu.name || "Thực đơn"}
-                          {s.data.menu.items?.length
-                            ? ` · ${s.data.menu.items.map((item) => item.name).join(", ")}`
-                            : ""}
-                        </div>
-                      )}
+                      {s.data.scope === "menu" && <>
+                        <span className="badge badge--warn">Cập nhật thực đơn</span>
+                        <MenuReviewPreview title="Thực đơn trước thay đổi" menus={s.data.previous_menus ?? []} />
+                        <MenuReviewPreview title="Thực đơn đề xuất" menus={s.data.menus ?? []} />
+                      </>}
+                      {s.data.menu && <MenuReviewPreview title="Thực đơn quán mới" menus={[s.data.menu]} />}
                       <input
                         className="input input--sm mt-xs"
                         aria-label={`Lý do từ chối ${s.name}`}
@@ -402,7 +408,7 @@ export default function OwnerApprovals({
                         disabled={busy || s.can_approve === false}
                         onClick={() => void duyetQuan(s.id)}
                       >
-                        Duyệt quán
+                        {s.data.scope === "menu" ? "Duyệt thực đơn" : "Duyệt quán"}
                       </button>
                       <button
                         className="btn btn--sm btn--danger ml"

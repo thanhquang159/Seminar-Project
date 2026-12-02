@@ -1,5 +1,6 @@
 """Owner-scoped menu and menu-item management."""
 
+import json
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
@@ -11,6 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import YeuCauOwnerDuyet
 from app.postgres import get_db
+from app.services.menu_review import (
+    MenuChange,
+    MenuSnapshot,
+    check_change,
+    lock_owned_poi,
+    menu_version,
+    read_menus,
+)
 from app.services.pg_identity import resolve_user_id
 
 router = APIRouter(tags=["owner"])
@@ -62,22 +71,6 @@ def _parse_uuid(value: str) -> UUID:
         raise HTTPException(status_code=400, detail="Id không đúng định dạng") from None
 
 
-def _item_values(item: dict) -> dict:
-    return {
-        "id": item["id"],
-        "menu_id": item["menu_id"],
-        "name": item["name"],
-        "description": item["description"],
-        "price": item["price"],
-        "currency_code": item["currency_code"],
-        "image_url": item["image_url"],
-        "is_available": item["is_available"],
-        "sort_order": item["sort_order"],
-        "created_at": item["created_at"],
-        "updated_at": item["updated_at"],
-    }
-
-
 @router.get("/owner/pois/{poi_id}/menus", summary="Danh sách menu và món của tôi")
 async def list_poi_menus(
     poi_id: str,
@@ -125,7 +118,8 @@ async def list_poi_menus(
 @router.post(
     "/owner/pois/{poi_id}/menus",
     status_code=201,
-    summary="Tạo menu cho quán của tôi",
+    summary="Đã ngừng: hãy gửi đề xuất thực đơn",
+    deprecated=True,
 )
 async def create_poi_menu(
     poi_id: str,
@@ -133,31 +127,10 @@ async def create_poi_menu(
     body: MenuCreate | None = None,
     user: dict = YeuCauChuQuanDuyet,
 ) -> dict:
-    owner_id = await resolve_user_id(db, user)
-    poi_uuid = _parse_uuid(poi_id)
-    menu = body or MenuCreate()
-    result = await db.execute(
-        text(
-            """
-            INSERT INTO menus (poi_id, name, description, is_active)
-            SELECT p.id, :name, :description, :is_active
-            FROM pois AS p
-            WHERE p.id = :poi_id AND p.owner_id = :owner_id
-            RETURNING id::text AS id, poi_id::text AS poi_id, name,
-                      description, is_active, created_at, updated_at
-            """
-        ),
-        {
-            "poi_id": poi_uuid,
-            "owner_id": owner_id,
-            **menu.model_dump(),
-        },
+    raise HTTPException(
+        status_code=409,
+        detail="Thay đổi thực đơn phải được Admin duyệt. Hãy gửi đề xuất tại /owner/pois/{poi_id}/menu-submissions.",
     )
-    created = result.mappings().one_or_none()
-    if created is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy POI")
-    await db.commit()
-    return dict(created)
 
 
 @router.get("/owner/menus/{menu_id}/items", summary="Danh sách món trong menu của tôi")
@@ -190,7 +163,8 @@ async def list_menu_items(
 @router.post(
     "/owner/menus/{menu_id}/items",
     status_code=201,
-    summary="Thêm món vào menu của tôi",
+    summary="Đã ngừng: hãy gửi đề xuất thực đơn",
+    deprecated=True,
 )
 async def create_menu_item(
     menu_id: str,
@@ -198,39 +172,16 @@ async def create_menu_item(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: dict = YeuCauChuQuanDuyet,
 ) -> dict:
-    owner_id = await resolve_user_id(db, user)
-    menu_uuid = _parse_uuid(menu_id)
-    result = await db.execute(
-        text(
-            """
-            INSERT INTO menu_items (
-                menu_id, name, description, price, image_url, is_available, sort_order
-            )
-            SELECT m.id, :name, :description, :price, :image_url, :is_available, :sort_order
-            FROM menus AS m
-            JOIN pois AS p ON p.id = m.poi_id
-            WHERE m.id = CAST(:menu_id AS uuid) AND p.owner_id = :owner_id
-            RETURNING id::text AS id, menu_id::text AS menu_id, name, description,
-                      price, currency_code, image_url, is_available, sort_order,
-                      created_at, updated_at
-            """
-        ),
-        {
-            "menu_id": menu_uuid,
-            "owner_id": owner_id,
-            **body.model_dump(),
-        },
+    raise HTTPException(
+        status_code=409,
+        detail="Thay đổi thực đơn phải được Admin duyệt. Hãy gửi đề xuất tại /owner/pois/{poi_id}/menu-submissions.",
     )
-    item = result.mappings().one_or_none()
-    if item is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy menu")
-    await db.commit()
-    return _item_values(dict(item))
 
 
 @router.put(
     "/owner/menus/{menu_id}/items/{item_id}",
-    summary="Cập nhật món của tôi",
+    summary="Đã ngừng: hãy gửi đề xuất thực đơn",
+    deprecated=True,
 )
 async def update_menu_item(
     menu_id: str,
@@ -239,51 +190,16 @@ async def update_menu_item(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: dict = YeuCauChuQuanDuyet,
 ) -> dict:
-    updates = body.model_dump(exclude_unset=True)
-    if not updates:
-        raise HTTPException(status_code=422, detail="Cần ít nhất một trường để cập nhật")
-    if any(
-        key in updates and updates[key] is None for key in ("name", "is_available", "sort_order")
-    ):
-        raise HTTPException(status_code=422, detail="Trường không được để trống")
-
-    owner_id = await resolve_user_id(db, user)
-    menu_uuid = _parse_uuid(menu_id)
-    item_uuid = _parse_uuid(item_id)
-    assignments = ", ".join(f"{key} = :{key}" for key in updates)
-    result = await db.execute(
-        text(
-            f"""
-            UPDATE menu_items AS mi
-            SET {assignments}, updated_at = now()
-            FROM menus AS m
-            JOIN pois AS p ON p.id = m.poi_id
-            WHERE mi.id = CAST(:item_id AS uuid)
-              AND mi.menu_id = m.id AND m.id = :menu_id
-              AND p.owner_id = :owner_id
-            RETURNING mi.id::text AS id, mi.menu_id::text AS menu_id,
-                      mi.name, mi.description, mi.price, mi.currency_code,
-                      mi.image_url, mi.is_available, mi.sort_order,
-                      mi.created_at, mi.updated_at
-            """
-        ),
-        {
-            "item_id": item_uuid,
-            "menu_id": menu_uuid,
-            "owner_id": owner_id,
-            **updates,
-        },
+    raise HTTPException(
+        status_code=409,
+        detail="Thay đổi thực đơn phải được Admin duyệt. Hãy gửi đề xuất tại /owner/pois/{poi_id}/menu-submissions.",
     )
-    item = result.mappings().one_or_none()
-    if item is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy món")
-    await db.commit()
-    return _item_values(dict(item))
 
 
 @router.delete(
     "/owner/menus/{menu_id}/items/{item_id}",
-    summary="Xóa món của tôi",
+    summary="Đã ngừng: hãy gửi đề xuất thực đơn",
+    deprecated=True,
 )
 async def delete_menu_item(
     menu_id: str,
@@ -291,24 +207,71 @@ async def delete_menu_item(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: dict = YeuCauChuQuanDuyet,
 ) -> dict:
-    owner_id = await resolve_user_id(db, user)
-    menu_uuid = _parse_uuid(menu_id)
-    item_uuid = _parse_uuid(item_id)
-    result = await db.execute(
-        text(
-            """
-            DELETE FROM menu_items AS mi
-            USING menus AS m
-            JOIN pois AS p ON p.id = m.poi_id
-            WHERE mi.id = CAST(:item_id AS uuid)
-              AND mi.menu_id = m.id AND m.id = :menu_id
-              AND p.owner_id = :owner_id
-            RETURNING mi.id::text AS id
-            """
-        ),
-        {"item_id": item_uuid, "menu_id": menu_uuid, "owner_id": owner_id},
+    raise HTTPException(
+        status_code=409,
+        detail="Thay đổi thực đơn phải được Admin duyệt. Hãy gửi đề xuất tại /owner/pois/{poi_id}/menu-submissions.",
     )
-    if result.mappings().one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy món")
+
+
+@router.get("/owner/pois/{poi_id}/menu-draft", summary="Đọc thực đơn đã duyệt để lập đề xuất")
+async def get_menu_draft(
+    poi_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauChuQuanDuyet,
+) -> dict:
+    owner_id = await resolve_user_id(db, user)
+    poi_uuid = _parse_uuid(poi_id)
+    await lock_owned_poi(db, poi_uuid, owner_id)
+    menus = await read_menus(db, poi_uuid)
+    return {
+        "base_version": menu_version(menus),
+        "menus": [menu.model_dump(mode="json") for menu in menus],
+    }
+
+
+@router.post(
+    "/owner/pois/{poi_id}/menu-submissions",
+    status_code=201,
+    summary="Gửi đề xuất thay đổi thực đơn chờ Admin duyệt",
+)
+async def submit_menu_change(
+    poi_id: str,
+    body: MenuChange,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauChuQuanDuyet,
+) -> dict:
+    owner_id = await resolve_user_id(db, user)
+    poi_uuid = _parse_uuid(poi_id)
+    poi = await lock_owned_poi(db, poi_uuid, owner_id)
+    current = await read_menus(db, poi_uuid)
+    check_change(body, current)
+    if menu_version(body.menus) == menu_version(current):
+        raise HTTPException(status_code=422, detail="Thực đơn chưa có thay đổi")
+    pending = await db.execute(
+        text("""
+        SELECT id FROM poi_submissions WHERE poi_id = :poi_id AND status = 'pending'
+        AND content_snapshot ->> 'scope' = 'menu' LIMIT 1
+    """),
+        {"poi_id": poi_uuid},
+    )
+    if pending.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=409, detail="Đã có đề xuất thực đơn chờ duyệt. Hãy chờ Admin xử lý."
+        )
+    snapshot = MenuSnapshot(
+        **body.model_dump(), scope="menu", name=poi["name"], previous_menus=current
+    )
+    result = await db.execute(
+        text("""
+        INSERT INTO poi_submissions (owner_id, poi_id, submission_type, content_snapshot, status)
+        VALUES (:owner_id, :poi_id, 'update', CAST(:snapshot AS jsonb), 'pending') RETURNING id
+    """),
+        {
+            "owner_id": owner_id,
+            "poi_id": poi_uuid,
+            "snapshot": json.dumps(snapshot.model_dump(mode="json")),
+        },
+    )
+    submission_id = result.scalar_one()
     await db.commit()
-    return {"ok": True}
+    return {"ok": True, "submission_id": str(submission_id), "status": "pending"}

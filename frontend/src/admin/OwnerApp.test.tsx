@@ -212,9 +212,10 @@ describe('Thông báo Owner tự cập nhật', () => {
 async function render() { await act(async () => root.render(<OwnerApp />)) }
 function button(label: string) { return [...dom.querySelectorAll('button')].find((b) => b.textContent === label)! }
 function enter(selector: string, value: string) {
-  const input = dom.querySelector<HTMLInputElement>(selector)!
+  const input = dom.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
@@ -224,6 +225,123 @@ function fillSubmission() {
   enter('#owner-poi-latitude', '10.78585')
   enter('#owner-poi-longitude', '106.69745')
 }
+
+describe('Thực đơn trong form đề xuất quán', () => {
+  beforeEach(() => window.history.replaceState(null, '', '/owner'))
+
+  it('hiện form cho quán mới và gửi các món kèm submission, không ghi trực tiếp menu', async () => {
+    await render()
+    expect(dom.textContent).toContain('Thực đơn gửi kèm (không bắt buộc)')
+    expect(dom.textContent).toContain('Admin duyệt trước khi hiển thị công khai')
+    fillSubmission()
+    enter('#owner-menu-name', ' Hải sản ')
+    enter('#owner-menu-description', ' Món ngon của quán ')
+    enter('#owner-menu-item-0-name', ' Ốc hương ')
+    enter('#owner-menu-item-0-price', '65000')
+    enter('#owner-menu-item-0-description', ' Rang muối ')
+    await act(async () => button('Thêm món ăn').click())
+    enter('#owner-menu-item-1-name', 'Nghêu hấp')
+    expect(mocks.apiText).not.toHaveBeenCalled()
+
+    await act(async () => button('Gửi').click())
+
+    expect(mocks.apiText).toHaveBeenCalledOnce()
+    const [path, init] = mocks.apiText.mock.calls[0]
+    expect(path).toBe('/owner/submissions')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body).menu).toEqual({
+      name: 'Hải sản', description: 'Món ngon của quán',
+      items: [
+        { name: 'Ốc hương', description: 'Rang muối', price: 65000 },
+        { name: 'Nghêu hấp', description: '', price: null },
+      ],
+    })
+    expect(dom.textContent).toContain('Quán đang chờ Admin phê duyệt')
+    expect(dom.querySelector<HTMLInputElement>('#owner-menu-item-0-name')!.value).toBe('')
+    expect(dom.querySelector('#owner-menu-item-1-name')).toBeNull()
+  })
+
+  it('vẫn gửi được quán không kèm thực đơn khi để trống các dòng món', async () => {
+    await render()
+    fillSubmission()
+    await act(async () => button('Gửi').click())
+    expect(JSON.parse(mocks.apiText.mock.calls[0][1].body)).not.toHaveProperty('menu')
+  })
+
+  it('xóa đúng món đã chọn trước khi gửi', async () => {
+    await render()
+    fillSubmission()
+    enter('#owner-menu-item-0-name', 'Món bị xóa')
+    await act(async () => button('Thêm món ăn').click())
+    enter('#owner-menu-item-1-name', 'Món giữ lại')
+    enter('#owner-menu-item-1-price', '0')
+    await act(async () => dom.querySelector<HTMLButtonElement>('[aria-label="Xóa món 1"]')!.click())
+    expect(dom.querySelector<HTMLInputElement>('#owner-menu-item-0-name')!.value).toBe('Món giữ lại')
+    await act(async () => button('Gửi').click())
+    expect(JSON.parse(mocks.apiText.mock.calls[0][1].body).menu.items).toEqual([
+      { name: 'Món giữ lại', description: '', price: 0 },
+    ])
+  })
+
+  it.each([
+    ['', '65000', 'Vui lòng nhập tên cho từng món ăn'],
+    ['Ốc hương', '-1', 'Giá món ăn phải là số không âm'],
+  ])('không gửi khi món "%s" có giá "%s" không hợp lệ', async (name, price, error) => {
+    await render()
+    fillSubmission()
+    enter('#owner-menu-item-0-name', name)
+    enter('#owner-menu-item-0-price', price)
+    await act(async () => button('Gửi').click())
+    expect(mocks.apiText).not.toHaveBeenCalled()
+    expect(dom.querySelector('[role="alert"]')?.textContent).toContain(error)
+  })
+
+  it('giữ nội dung thực đơn khi gửi thất bại để Owner sửa hoặc gửi lại', async () => {
+    mocks.apiText.mockResolvedValue(new Response(JSON.stringify({ detail: 'Vui lòng thử lại' }), { status: 503 }))
+    await render()
+    fillSubmission()
+    enter('#owner-menu-item-0-name', 'Ốc hương')
+    enter('#owner-menu-item-0-price', '65000')
+    await act(async () => button('Gửi').click())
+    expect(dom.querySelector<HTMLInputElement>('#owner-menu-item-0-name')!.value).toBe('Ốc hương')
+    expect(dom.querySelector<HTMLInputElement>('#owner-menu-item-0-price')!.value).toBe('65000')
+    expect(dom.textContent).toContain('Vui lòng thử lại')
+  })
+
+  it('quán đã có dùng trang Thực đơn riêng, không bị dữ liệu món của quán mới chặn gửi', async () => {
+    const load = mocks.api.getMockImplementation()!
+    mocks.api.mockImplementation((path: string) => path === '/owner/pois' ? Promise.resolve([
+      { id: 'p1', name: 'Quán đã có', address_line: '88 Vĩnh Khánh', lat: 10.76, lng: 106.76, trigger_radius: 30 },
+    ]) : load(path))
+    await render()
+    enter('#owner-menu-item-0-price', '-1')
+    await act(async () => {
+      const select = dom.querySelector<HTMLSelectElement>('#owner-submission-poi')!
+      select.value = 'p1'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(dom.querySelector('#owner-menu-name')).toBeNull()
+    await act(async () => button('Gửi').click())
+    const payload = JSON.parse(mocks.apiText.mock.calls[0][1].body)
+    expect(payload.poi_id).toBe('p1')
+    expect(payload).not.toHaveProperty('menu')
+
+    await act(async () => {
+      const select = dom.querySelector<HTMLSelectElement>('#owner-submission-poi')!
+      select.value = 'p1'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => button('Mở quản lý thực đơn').click())
+    expect(window.location.pathname).toBe('/owner/menu')
+  })
+
+  it('khóa phần nhập thực đơn khi tài khoản chưa được duyệt', async () => {
+    status = 'pending'
+    await render()
+    expect(dom.querySelector('#owner-menu-name')!.closest('fieldset')!.disabled).toBe(true)
+    expect(button('Gửi').disabled).toBe(true)
+  })
+})
 
 describe('Lịch sử Owner', () => {
   it.each(['approved', 'admin'])('hiện đơn đang chờ của tài khoản %s', async (value) => {

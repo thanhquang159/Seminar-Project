@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, apiText } from './api'
+import { apiErrorMessage } from './apiErrors'
 import { layUrlAnh } from '../components/imageUtils'
 
 interface MenuItem {
@@ -51,114 +52,102 @@ export default function OwnerMenuManagement({
   const [loi, setLoi] = useState('')
   const [thongBao, setThongBao] = useState('')
   const [dangTai, setDangTai] = useState(true)
+  const [baseVersion, setBaseVersion] = useState('')
+  const [dirty, setDirty] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [reload, setReload] = useState(0)
+  const [loadedPoiId, setLoadedPoiId] = useState('')
   const selectedPoiId = pois.some((poi) => poi.id === poiId) ? poiId : pois[0]?.id ?? ''
-
-  const taiMenus = async (targetPoi = selectedPoiId) => {
-    if (!targetPoi) {
-      setMenus([])
-      return
-    }
-    setDangTai(true)
-    setLoi('')
-    try {
-      setMenus(await api<OwnerMenu[]>(`/owner/pois/${targetPoi}/menus`))
-    } catch {
-      setLoi('Không tải được thực đơn của địa điểm này.')
-    } finally {
-      setDangTai(false)
-    }
-  }
 
   useEffect(() => {
     let active = true
     if (!selectedPoiId) return
-    api<OwnerMenu[]>(`/owner/pois/${selectedPoiId}/menus`)
+    api<{ base_version: string; menus: OwnerMenu[] }>(`/owner/pois/${selectedPoiId}/menu-draft`)
       .then((data) => {
-        if (active) setMenus(data)
+        if (!active) return
+        setMenus(data.menus.map((menu) => ({ ...menu, items: menu.items.map((item) => ({
+          ...item, price: item.price === null ? null : Number(item.price),
+        })) })))
+        setBaseVersion(data.base_version)
+        setLoadedPoiId(selectedPoiId)
+        setDirty(false)
+        setDrafts({})
+        setEditing({})
       })
       .catch(() => {
-        if (active) setLoi('Không tải được thực đơn của địa điểm này.')
+        if (active) setLoi('Không tải được thực đơn của địa điểm này. Hãy tải lại.')
       })
-      .finally(() => {
-        if (active) setDangTai(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [selectedPoiId])
+      .finally(() => { if (active) setDangTai(false) })
+    return () => { active = false }
+  }, [selectedPoiId, reload])
 
-  const taoMenu = async () => {
-    if (!selectedPoiId) return
-    setLoi('')
-    setThongBao('')
-    try {
-      await api<OwnerMenu>(`/owner/pois/${selectedPoiId}/menus`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Menu chính', is_active: true }),
-      })
-      setThongBao('Đã tạo thực đơn.')
-      await taiMenus()
-    } catch {
-      setLoi('Tạo thực đơn thất bại. Vui lòng thử lại.')
-    }
+  const taoMenu = () => {
+    setMenus((all) => [...all, { id: `draft-${crypto.randomUUID()}`, poi_id: selectedPoiId,
+      name: 'Menu chính', description: null, is_active: true, items: [] }])
+    setDirty(true)
+    setThongBao('Đã thêm vào bản đề xuất. Bấm Gửi thực đơn chờ duyệt để gửi Admin.')
   }
 
-  const luuMon = async (menuId: string, draft: ItemDraft, itemId?: string) => {
-    if (!draft.name.trim()) {
-      setLoi('Vui lòng nhập tên món.')
-      return
-    }
+  const luuMon = (menuId: string, draft: ItemDraft, itemId?: string) => {
+    if (!draft.name.trim()) { setLoi('Vui lòng nhập tên món.'); return }
     const price = draft.price.trim() ? Number(draft.price) : null
-    if (price !== null && (!Number.isFinite(price) || price < 0)) {
-      setLoi('Giá món phải là số không âm.')
+    if (price !== null && (!Number.isFinite(price) || price < 0 || price > 999999999999.99 || Math.abs(price * 100 - Math.round(price * 100)) > 0.001)) {
+      setLoi('Giá món phải không âm, tối đa 12 chữ số nguyên và 2 chữ số thập phân.')
       return
     }
     setLoi('')
-    setThongBao('')
-    const payload = {
-      name: draft.name.trim(),
-      description: draft.description.trim() || null,
-      price,
-      image_url: draft.image_url.trim() || null,
-      is_available: draft.is_available,
-    }
-    try {
-      const response = await apiText(
-        itemId
-          ? `/owner/menus/${menuId}/items/${itemId}`
-          : `/owner/menus/${menuId}/items`,
-        {
-          method: itemId ? 'PUT' : 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        },
-      )
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      setDrafts((all) => ({ ...all, [menuId]: EMPTY_DRAFT }))
-      setEditing((all) => {
-        const next = { ...all }
-        if (itemId) delete next[itemId]
-        return next
-      })
-      setThongBao(itemId ? 'Đã cập nhật món ăn.' : 'Đã thêm món ăn.')
-      await taiMenus()
-    } catch {
-      setLoi('Không lưu được món ăn. Vui lòng kiểm tra thông tin và thử lại.')
-    }
+    setMenus((all) => all.map((menu) => {
+      if (menu.id !== menuId) return menu
+      const old = menu.items.find((item) => item.id === itemId)
+      const item: MenuItem = { id: itemId ?? `draft-${crypto.randomUUID()}`, menu_id: menuId,
+        name: draft.name.trim(), description: draft.description.trim() || null, price,
+        image_url: draft.image_url.trim() || null, is_available: draft.is_available,
+        currency_code: old?.currency_code ?? 'VND', sort_order: old?.sort_order ?? menu.items.length }
+      return { ...menu, items: itemId ? menu.items.map((value) => value.id === itemId ? item : value) : [...menu.items, item] }
+    }))
+    setDrafts((all) => ({ ...all, [menuId]: EMPTY_DRAFT }))
+    setEditing((all) => { const next = { ...all }; if (itemId) delete next[itemId]; return next })
+    setDirty(true)
+    setThongBao('Đã lưu vào bản đề xuất. Thực đơn công khai chỉ đổi sau khi Admin duyệt.')
   }
 
-  const xoaMon = async (menuId: string, itemId: string) => {
-    if (!window.confirm('Bạn có chắc muốn xóa món này khỏi thực đơn?')) return
-    setLoi('')
-    try {
-      const response = await apiText(`/owner/menus/${menuId}/items/${itemId}`, { method: 'DELETE' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      setThongBao('Đã xóa món ăn.')
-      await taiMenus()
-    } catch {
-      setLoi('Không xóa được món ăn. Vui lòng thử lại.')
+  const xoaMon = (menuId: string, itemId: string) => {
+    if (!window.confirm('Xóa món này khỏi bản đề xuất thực đơn?')) return
+    setMenus((all) => all.map((menu) => menu.id === menuId
+      ? { ...menu, items: menu.items.filter((item) => item.id !== itemId) } : menu))
+    setEditing((all) => { const next = { ...all }; delete next[itemId]; return next })
+    setDirty(true)
+  }
+
+  const guiThucDon = async () => {
+    if (busy || !dirty || loadedPoiId !== selectedPoiId) return
+    if (Object.keys(editing).length || Object.values(drafts).some((draft) => draft.name || draft.price || draft.description || draft.image_url)) {
+      setLoi('Hãy lưu hoặc hủy món đang nhập trước khi gửi thực đơn.')
+      return
     }
+    setBusy(true)
+    setLoi('')
+    setThongBao('')
+    try {
+      const response = await apiText(`/owner/pois/${selectedPoiId}/menu-submissions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base_version: baseVersion, menus: menus.map((menu) => ({
+          id: menu.id.startsWith('draft-') ? null : menu.id,
+          name: menu.name, description: menu.description, is_active: menu.is_active,
+          items: menu.items.map((item) => ({
+            name: item.name, description: item.description, price: item.price,
+            currency_code: item.currency_code, image_url: item.image_url,
+            is_available: item.is_available, sort_order: item.sort_order,
+            id: item.id.startsWith('draft-') ? null : item.id,
+          })),
+        })) }),
+      })
+      if (!response.ok) { setLoi(await apiErrorMessage(response, 'Gửi thực đơn thất bại')); return }
+      setDirty(false)
+      setThongBao('Đã gửi thực đơn chờ Admin duyệt. Xem kết quả và lý do từ chối tại Lịch sử gửi duyệt.')
+    } catch {
+      setLoi('Không kết nối được máy chủ. Bản đề xuất vẫn được giữ để thử lại.')
+    } finally { setBusy(false) }
   }
 
   return (
@@ -166,7 +155,7 @@ export default function OwnerMenuManagement({
       <div className="section-header">
         <div>
           <h2 className="card__title">Thực đơn</h2>
-          <p className="card__subtitle">Quản lý món ăn, giá và tình trạng phục vụ tại địa điểm của bạn.</p>
+          <p className="card__subtitle">Thêm, sửa hoặc xóa món trong bản đề xuất rồi gửi Admin duyệt. Thực đơn công khai được giữ nguyên trong lúc chờ.</p>
         </div>
       </div>
 
@@ -180,8 +169,12 @@ export default function OwnerMenuManagement({
               <select
                 className="input"
                 value={selectedPoiId}
+                disabled={busy}
                 onChange={(event) => {
+                  if (dirty && !window.confirm('Bỏ bản đề xuất chưa gửi để chuyển địa điểm?')) return
                   setDangTai(true)
+                  setBaseVersion('')
+                  setThongBao('')
                   setLoi('')
                   setMenus([])
                   setPoiId(event.target.value)
@@ -190,7 +183,7 @@ export default function OwnerMenuManagement({
                 {pois.map((poi) => <option value={poi.id} key={poi.id}>{poi.name}</option>)}
               </select>
             </label>
-            <button className="btn btn--secondary" type="button" onClick={() => void taoMenu()} disabled={!selectedPoiId}>
+            <button className="btn btn--secondary" type="button" onClick={() => void taoMenu()} disabled={busy || dangTai || !baseVersion || loadedPoiId !== selectedPoiId || menus.length >= 20}>
               Tạo thực đơn
             </button>
           </div>
@@ -198,6 +191,17 @@ export default function OwnerMenuManagement({
           {loi && <div className="notice notice--error mt" role="alert">{loi}</div>}
           {thongBao && <div className="notice notice--ok mt" role="status">{thongBao}</div>}
 
+          <div className="row mt">
+            <button className="btn btn--primary" type="button" onClick={() => void guiThucDon()}
+              disabled={busy || dangTai || !baseVersion || !dirty || loadedPoiId !== selectedPoiId}>
+              {busy ? 'Đang gửi…' : 'Gửi thực đơn chờ duyệt'}
+            </button>
+            <button className="btn btn--secondary" type="button" disabled={busy} onClick={() => {
+              if (dirty && !window.confirm('Bỏ bản đề xuất chưa gửi và tải lại thực đơn đã duyệt?')) return
+              setDangTai(true); setBaseVersion(''); setLoi(''); setThongBao(''); setReload((value) => value + 1)
+            }}>Tải lại thực đơn đã duyệt</button>
+          </div>
+          <fieldset disabled={busy || !baseVersion || loadedPoiId !== selectedPoiId} style={{ border: 0, padding: 0, minWidth: 0 }}>
           {dangTai ? (
             <div className="empty-state"><p className="muted">Đang tải thực đơn…</p></div>
           ) : menus.length === 0 ? (
@@ -208,11 +212,30 @@ export default function OwnerMenuManagement({
                 <section className="owner-menu-card" key={menu.id}>
                   <div className="spread">
                     <div>
-                      <h3>{menu.name}</h3>
+                      <label className="field">Tên thực đơn
+                        <input className="input" value={menu.name} maxLength={200} onChange={(event) => {
+                          setMenus((all) => all.map((value) => value.id === menu.id ? { ...value, name: event.target.value } : value)); setDirty(true)
+                        }} />
+                      </label>
+                      <label className="field">Mô tả thực đơn
+                        <textarea className="input" value={menu.description ?? ''} maxLength={5000} onChange={(event) => {
+                          setMenus((all) => all.map((value) => value.id === menu.id ? { ...value, description: event.target.value } : value)); setDirty(true)
+                        }} />
+                      </label>
+                      <label><input type="checkbox" checked={menu.is_active} onChange={(event) => {
+                        setMenus((all) => all.map((value) => value.id === menu.id ? { ...value, is_active: event.target.checked } : value)); setDirty(true)
+                      }} /> Hiển thị thực đơn sau khi duyệt</label>
+                      <button className="btn btn--danger btn--sm" type="button" onClick={() => {
+                        if (!window.confirm('Xóa thực đơn và các món khỏi bản đề xuất?')) return
+                        setMenus((all) => all.filter((value) => value.id !== menu.id))
+                        setDrafts((all) => { const next = { ...all }; delete next[menu.id]; return next })
+                        setEditing((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !menu.items.some((item) => item.id === id))))
+                        setDirty(true)
+                      }}>Xóa thực đơn</button>
                       {menu.description && <p className="muted">{menu.description}</p>}
                     </div>
                     <span className={`badge badge--${menu.is_active ? 'ok' : 'neutral'}`}>
-                      {menu.is_active ? 'Đang hiển thị' : 'Đã ẩn'}
+                      {menu.is_active ? 'Đề xuất hiển thị' : 'Đề xuất ẩn'}
                     </span>
                   </div>
 
@@ -227,7 +250,7 @@ export default function OwnerMenuManagement({
                                 <input className="input" aria-label="Tên món" value={draft.name} onChange={(event) => setEditing((all) => ({ ...all, [item.id]: { ...draft, name: event.target.value } }))} />
                                 <textarea className="input textarea" aria-label="Mô tả món" rows={2} value={draft.description} onChange={(event) => setEditing((all) => ({ ...all, [item.id]: { ...draft, description: event.target.value } }))} />
                                 <div className="form-grid-2">
-                                  <input className="input" aria-label="Giá món" type="number" min="0" step="1000" value={draft.price} onChange={(event) => setEditing((all) => ({ ...all, [item.id]: { ...draft, price: event.target.value } }))} />
+                                  <input className="input" aria-label="Giá món" type="number" min="0" step="0.01" value={draft.price} onChange={(event) => setEditing((all) => ({ ...all, [item.id]: { ...draft, price: event.target.value } }))} />
                                   <input className="input" aria-label="Ảnh món" type="url" placeholder="URL hình ảnh" value={draft.image_url} onChange={(event) => setEditing((all) => ({ ...all, [item.id]: { ...draft, image_url: event.target.value } }))} />
                                 </div>
                                 <label className="owner-menu-item__availability">
@@ -280,16 +303,18 @@ export default function OwnerMenuManagement({
                     <h4>Thêm món ăn</h4>
                     <div className="form-grid-2">
                       <input className="input" aria-label="Tên món mới" placeholder="Tên món *" required value={(drafts[menu.id] ?? EMPTY_DRAFT).name} onChange={(event) => setDrafts((all) => ({ ...all, [menu.id]: { ...EMPTY_DRAFT, ...all[menu.id], name: event.target.value } }))} />
-                      <input className="input" aria-label="Giá món mới" type="number" min="0" step="1000" placeholder="Giá (VND)" value={(drafts[menu.id] ?? EMPTY_DRAFT).price} onChange={(event) => setDrafts((all) => ({ ...all, [menu.id]: { ...EMPTY_DRAFT, ...all[menu.id], price: event.target.value } }))} />
+                      <input className="input" aria-label="Giá món mới" type="number" min="0" step="0.01" placeholder="Giá (VND)" value={(drafts[menu.id] ?? EMPTY_DRAFT).price} onChange={(event) => setDrafts((all) => ({ ...all, [menu.id]: { ...EMPTY_DRAFT, ...all[menu.id], price: event.target.value } }))} />
                     </div>
                     <textarea className="input textarea" aria-label="Mô tả món mới" rows={2} placeholder="Mô tả món" value={(drafts[menu.id] ?? EMPTY_DRAFT).description} onChange={(event) => setDrafts((all) => ({ ...all, [menu.id]: { ...EMPTY_DRAFT, ...all[menu.id], description: event.target.value } }))} />
                     <input className="input" aria-label="Ảnh món mới" type="url" placeholder="URL hình ảnh (tùy chọn)" value={(drafts[menu.id] ?? EMPTY_DRAFT).image_url} onChange={(event) => setDrafts((all) => ({ ...all, [menu.id]: { ...EMPTY_DRAFT, ...all[menu.id], image_url: event.target.value } }))} />
-                    <button className="btn btn--primary btn--sm" type="submit">Thêm món</button>
+                    <button className="btn btn--primary btn--sm" type="submit" disabled={menu.items.length >= 100}>Thêm món</button>
+                    <button className="btn btn--secondary btn--sm" type="button" onClick={() => setDrafts((all) => ({ ...all, [menu.id]: EMPTY_DRAFT }))}>Hủy món đang nhập</button>
                   </form>
                 </section>
               ))}
             </div>
           )}
+          </fieldset>
         </>
       )}
     </section>

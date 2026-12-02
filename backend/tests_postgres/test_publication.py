@@ -215,6 +215,13 @@ def test_update_approval_never_publishes_and_invalidates_changed_content(
         FakeResult(rows=[poi]),
         *([FakeResult(), FakeResult()] if changed else []),
         FakeResult(scalar=poi["id"]),
+        FakeResult(scalar=0),
+    )
+    # Bài test này kiểm tra công khai; truy vấn collision được kiểm tra riêng.
+    monkeypatch.setattr(
+        owner,
+        "kiem_tra_va_bao_cao_collision",
+        AsyncMock(return_value={"kind": "none", "overlaps": []}),
     )
     monkeypatch.setattr(owner, "ghi_audit", AsyncMock())
     asyncio.run(owner.duyet_submission(str(submission_id), session, {"id": str(uuid4())}))

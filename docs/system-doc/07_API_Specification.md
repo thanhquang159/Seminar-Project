@@ -105,7 +105,25 @@ Mẫu đường dẫn **[Đề xuất]**: `GET/POST /admin/pois`, `PUT/DELETE /a
 | GET | `/owner/notifications/{id}` [Đề xuất] | Chi tiết thông báo. |
 | POST | `/owner/notifications/{id}/read` [Đề xuất] | Đánh dấu đã đọc. |
 | GET | `/owner/dashboard` [Đề xuất] | Tổng quan (quyền `analytics:view_own`). |
-| CRUD | Menu của quán mình [Đề xuất] | Quyền `menu:read/create/update`. |
+| GET | `/owner/pois/{id}/menus` | Đọc thực đơn đã duyệt của quán mình. |
+| GET | `/owner/pois/{id}/menu-draft` | Trả `{base_version, menus}` để soạn đề xuất thực đơn. |
+| POST | `/owner/pois/{id}/menu-submissions` | Gửi `{base_version, menus}`; trả 201 `{ok, submission_id, status: "pending"}`. |
+| GET | `/owner/submissions/mine` | Lịch sử chung, đề xuất thực đơn có `data.scope = "menu"`. |
+| GET | `/owner/submissions/pending` | Hàng đợi chung cho người có `poi:approve`; menu có `previous_menus` và `menus`. |
+| POST | `/owner/submissions/{id}/approve` | Duyệt POI hoặc thực đơn; duyệt menu trả thêm `scope: "menu"`. |
+| POST | `/owner/submissions/{id}/reject` | Từ chối với `{admin_note}` bắt buộc có nội dung. |
+
+`menus` là toàn bộ danh sách sau thay đổi (tối đa 20 thực đơn, 100 món/thực đơn);
+`[]` nghĩa là đề xuất xóa hết. Giữ `id` của menu/món hiện có; phần tử mới để
+`id: null`. Món gồm `name`, `description`, `price` (không âm, tối đa 12 chữ số
+nguyên và 2 số lẻ), `currency_code`, `image_url`, `is_available`, `sort_order`.
+Thực đơn gồm `name`, `description`, `is_active`, `items`.
+
+Server kiểm tra quyền sở hữu, mã trùng/mã thuộc quán khác, phiên bản và đề xuất
+đang chờ; trả lỗi 404/422/409 tương ứng. Phiên bản được kiểm tra lại khi duyệt.
+Các POST tạo menu/món, PUT và DELETE món ở API Owner cũ trả 409 kèm hướng dẫn
+gửi submission, không ghi bảng `menus`/`menu_items`. Cập nhật POI chung có
+`poi_id` và `menu` trả 422, yêu cầu gửi ở mục Thực đơn. Không cần đổi schema DB.
 
 ## 9. AI Advisor
 

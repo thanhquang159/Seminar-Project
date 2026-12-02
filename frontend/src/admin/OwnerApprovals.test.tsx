@@ -81,3 +81,37 @@ describe('Duyệt đề xuất Owner', () => {
     expect(dom.querySelector('[role="status"]')?.textContent).toContain('Từ chối quán thành công')
   })
 })
+
+
+it('Admin xem trước/sau và duyệt thực đơn mà không yêu cầu công khai lại POI', async () => {
+  mocks.api.mockImplementation(async (path: string) => path.endsWith('/pending') ? [{ ...row,
+    data: { scope: 'menu', previous_menus: [{ name: 'Menu cũ', items: [{ name: 'Món cũ', price: 25000 }] }],
+      menus: [{ name: 'Menu mới', items: [{ name: 'Món mới', price: 30000, description: 'Mô tả mới', is_available: false }] }] },
+  }] : [])
+  await render()
+  expect(dom.textContent).toContain('Thực đơn trước thay đổi')
+  expect(dom.textContent).toContain('Món cũ')
+  expect(dom.textContent).toContain('Món mới')
+  expect(dom.textContent).toContain('30.000 VND')
+  expect(dom.textContent).toContain('Mô tả mới')
+  expect(dom.textContent).toContain('Tạm hết')
+  await act(async () => button('Duyệt thực đơn').click())
+  expect(mocks.apiText).toHaveBeenCalledWith('/owner/submissions/s1/approve', { method: 'POST' })
+  expect(dom.querySelector('[role="status"]')?.textContent).toContain('Trạng thái công khai của POI được giữ nguyên')
+  expect(dom.querySelector('[role="status"]')?.textContent).not.toContain('POI chưa công khai')
+})
+
+it('preview thực đơn escape nội dung và chặn URL ảnh chứa mã thực thi', async () => {
+  mocks.api.mockImplementation(async (path: string) => path.endsWith('/pending') ? [{ ...row,
+    data: { scope: 'menu', previous_menus: [], menus: [{ name: '<script>alert(1)</script>', items: [
+      { name: '<img src=x onerror=alert(1)>', image_url: 'javascript:alert(1)' },
+      { name: 'Ảnh dữ liệu', image_url: 'data:text/html,<script>alert(1)</script>' },
+      { name: 'Ảnh hợp lệ', image_url: 'https://example.test/menu.jpg' },
+    ] }] },
+  }] : [])
+  await render()
+  expect(dom.querySelector('script')).toBeNull()
+  expect(dom.querySelector('[onerror]')).toBeNull()
+  expect(dom.querySelectorAll('img')).toHaveLength(1)
+  expect(dom.querySelector('img')?.src).toBe('https://example.test/menu.jpg')
+})

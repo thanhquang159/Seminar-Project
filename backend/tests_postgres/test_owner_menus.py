@@ -100,175 +100,9 @@ def test_menu_listing_returns_only_the_owned_poi_menus_with_items():
     assert params == {"poi_id": poi_id, "owner_id": owner_id}
 
 
-def test_create_default_menu_requires_poi_ownership():
-    owner_id = uuid4()
-    poi_id = uuid4()
-    menu_id = uuid4()
-    session = FakeSession(
-        FakeResult(
-            [
-                {
-                    "id": str(menu_id),
-                    "poi_id": str(poi_id),
-                    "name": "Menu chính",
-                    "description": None,
-                    "is_active": True,
-                    "created_at": None,
-                    "updated_at": None,
-                }
-            ]
-        )
-    )
-
-    result = asyncio.run(
-        owner_menus.create_poi_menu(
-            str(poi_id),
-            session,
-            None,
-            {"id": str(owner_id), "role": "poi_owner"},
-        )
-    )
-
-    sql, params = session.statements[0]
-    assert result["id"] == str(menu_id)
-    assert "INSERT INTO menus (poi_id, name, description, is_active)" in sql
-    assert "WHERE p.id = :poi_id AND p.owner_id = :owner_id" in sql
-    assert params == {
-        "poi_id": poi_id,
-        "owner_id": owner_id,
-        "name": "Menu chính",
-        "description": None,
-        "is_active": True,
-    }
-    assert session.committed
-
-
-def test_create_menu_item_scopes_to_authenticated_owner_and_existing_columns():
-    owner_id = uuid4()
-    menu_id = uuid4()
-    item_id = uuid4()
-    session = FakeSession(FakeResult([_item_row(item_id, menu_id)]))
-    body = owner_menus.MenuItemCreate(
-        name="Bánh mì",
-        description="Bánh mì thịt",
-        price="25000.00",
-        image_url="https://example.test/banh-mi.jpg",
-    )
-
-    result = asyncio.run(
-        owner_menus.create_menu_item(
-            str(menu_id),
-            body,
-            session,
-            {"id": str(owner_id), "role": "poi_owner"},
-        )
-    )
-
-    sql, params = session.statements[0]
-    assert result["id"] == str(item_id)
-    assert result["price"] == Decimal("25000.00")
-    assert "INSERT INTO menu_items" in sql
-    assert "JOIN pois AS p ON p.id = m.poi_id" in sql
-    assert "p.owner_id = :owner_id" in sql
-    assert params["owner_id"] == owner_id
-    assert params["menu_id"] == menu_id
-    assert body.model_dump().get("owner_id") is None
-    assert session.committed
-
-
 def test_menu_item_input_rejects_arbitrary_owner_id():
     with pytest.raises(ValidationError):
         owner_menus.MenuItemCreate(name="Bánh mì", owner_id=str(uuid4()))
-
-
-def test_update_menu_item_is_owner_scoped_and_only_updates_supplied_fields():
-    owner_id = uuid4()
-    item_id = uuid4()
-    menu_id = uuid4()
-    session = FakeSession(FakeResult([_item_row(item_id, menu_id)]))
-
-    asyncio.run(
-        owner_menus.update_menu_item(
-            str(menu_id),
-            str(item_id),
-            owner_menus.MenuItemUpdate(is_available=False),
-            session,
-            {"id": str(owner_id), "role": "poi_owner"},
-        )
-    )
-
-    sql, params = session.statements[0]
-    assert "SET is_available = :is_available, updated_at = now()" in sql
-    assert "m.id = :menu_id" in sql
-    assert "p.owner_id = :owner_id" in sql
-    assert params == {
-        "item_id": item_id,
-        "menu_id": menu_id,
-        "owner_id": owner_id,
-        "is_available": False,
-    }
-    assert session.committed
-
-
-def test_update_menu_item_rejects_empty_patch_and_null_required_fields():
-    owner_id = uuid4()
-    with pytest.raises(HTTPException) as empty_error:
-        asyncio.run(
-            owner_menus.update_menu_item(
-                str(uuid4()),
-                str(uuid4()),
-                owner_menus.MenuItemUpdate(),
-                FakeSession(),
-                {"id": str(owner_id), "role": "poi_owner"},
-            )
-        )
-    assert empty_error.value.status_code == 422
-
-    with pytest.raises(HTTPException) as null_error:
-        asyncio.run(
-            owner_menus.update_menu_item(
-                str(uuid4()),
-                str(uuid4()),
-                owner_menus.MenuItemUpdate(is_available=None),
-                FakeSession(),
-                {"id": str(owner_id), "role": "poi_owner"},
-            )
-        )
-    assert null_error.value.status_code == 422
-
-
-def test_update_and_delete_hide_items_not_owned_by_authenticated_owner():
-    owner_id = uuid4()
-    item_id = uuid4()
-    menu_id = uuid4()
-
-    with pytest.raises(HTTPException) as update_error:
-        asyncio.run(
-            owner_menus.update_menu_item(
-                str(menu_id),
-                str(item_id),
-                owner_menus.MenuItemUpdate(name="Đổi tên"),
-                FakeSession(FakeResult()),
-                {"id": str(owner_id), "role": "poi_owner"},
-            )
-        )
-    assert update_error.value.status_code == 404
-
-    session = FakeSession(FakeResult())
-    with pytest.raises(HTTPException) as delete_error:
-        asyncio.run(
-            owner_menus.delete_menu_item(
-                str(menu_id),
-                str(item_id),
-                session,
-                {"id": str(owner_id), "role": "poi_owner"},
-            )
-        )
-    sql, params = session.statements[0]
-    assert delete_error.value.status_code == 404
-    assert "p.owner_id = :owner_id" in sql
-    assert params == {"item_id": item_id, "menu_id": menu_id, "owner_id": owner_id}
-    assert not session.committed
 
 
 def test_menu_routes_require_owner_role():
@@ -277,84 +111,143 @@ def test_menu_routes_require_owner_role():
     assert error.value.status_code == 403
 
 
-def test_menu_endpoints_expose_owner_listing_and_create_contract(monkeypatch):
-    owner_id = uuid4()
-    poi_id = uuid4()
-    menu_id = uuid4()
-    item_id = uuid4()
-    session = FakeSession(
-        FakeResult(scalar=owner_id),
-        FakeResult(
-            [
-                {
-                    "id": str(menu_id),
-                    "poi_id": str(uuid4()),
-                    "name": "Món chính",
-                    "description": None,
-                    "is_active": True,
-                    "created_at": None,
-                    "updated_at": None,
-                    "items": [],
-                }
-            ]
-        ),
-        FakeResult(scalar=owner_id),
-        FakeResult(
-            [
-                {
-                    "id": str(menu_id),
-                    "poi_id": str(poi_id),
-                    "name": "Menu chính",
-                    "description": None,
-                    "is_active": True,
-                    "created_at": None,
-                    "updated_at": None,
-                }
-            ]
-        ),
-        FakeResult(scalar=owner_id),
-        FakeResult([_item_row(item_id, menu_id)]),
-    )
+@pytest.mark.parametrize(
+    "method,path,body",
+    [
+        ("POST", "/owner/pois/{id}/menus", {}),
+        ("POST", "/owner/menus/{id}/items", {"name": "Bánh mì"}),
+        ("PUT", "/owner/menus/{id}/items/{id}", {"price": 30000}),
+        ("DELETE", "/owner/menus/{id}/items/{id}", None),
+    ],
+)
+def test_direct_writes_require_review(method, path, body):
+    session = FakeSession()
     app = FastAPI()
     app.include_router(owner_menus.router)
+    app.dependency_overrides[get_db] = lambda: session
+    app.dependency_overrides[auth.doi_owner_da_duyet] = lambda: {"role": "poi_owner"}
 
-    async def get_test_session():
-        yield session
+    async def scenario():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.request(method, path.format(id=uuid4()), json=body)
+            assert response.status_code == 409
+            assert "Admin duyệt" in response.json()["detail"]
 
-    app.dependency_overrides[get_db] = get_test_session
-    app.dependency_overrides[auth.lay_user_hien_tai] = lambda: {
-        "username": "owner@example.test",
-        "role": "poi_owner",
-        "permissions": [],
-    }
-    monkeypatch.setattr(
-        auth,
-        "lay_user_theo_ten",
-        lambda username, db: asyncio.sleep(
-            0,
-            result={
-                "is_poi_owner_verified": True,
-            },
-        ),
+    asyncio.run(scenario())
+    assert not session.statements and not session.committed
+
+
+@pytest.mark.parametrize("role", ["admin", "staff", "tourist"])
+def test_menu_submission_requires_owner_role(role):
+    app = FastAPI()
+    app.include_router(owner_menus.router)
+    app.dependency_overrides[get_db] = lambda: FakeSession()
+    app.dependency_overrides[auth.doi_owner_da_duyet] = lambda: {"role": role}
+
+    async def scenario():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                f"/owner/pois/{uuid4()}/menu-submissions",
+                json={"menus": [], "base_version": "a" * 64},
+            )
+            assert response.status_code == 403
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"name": "   "},
+        {"name": "Món", "price": -1},
+        {"name": "Món", "price": "12.345"},
+        {"name": "Món", "price": "1000000000000"},
+        {"name": "Món", "owner_id": str(uuid4())},
+    ],
+)
+def test_menu_submission_validates_items(item):
+    from app.services.menu_review import MenuChange
+
+    with pytest.raises(ValidationError):
+        MenuChange.model_validate({"base_version": "a" * 64, "menus": [{"items": [item]}]})
+
+
+def test_menu_submission_rejects_duplicate_foreign_and_stale_ids():
+    from app.services.menu_review import MenuChange, MenuDraft, check_change, menu_version
+
+    current = [MenuDraft(id=uuid4(), items=[{"id": uuid4(), "name": "Món"}])]
+    with pytest.raises(ValidationError):
+        MenuChange(base_version=menu_version(current), menus=current + current)
+    foreign = MenuChange(base_version=menu_version(current), menus=[MenuDraft(id=uuid4())])
+    with pytest.raises(HTTPException) as error:
+        check_change(foreign, current)
+    assert error.value.status_code == 422
+    foreign_item = MenuChange(
+        base_version=menu_version(current),
+        menus=[MenuDraft(id=current[0].id, items=[{"id": uuid4(), "name": "Món khác"}])],
+    )
+    with pytest.raises(HTTPException) as error:
+        check_change(foreign_item, current)
+    assert error.value.status_code == 422
+    with pytest.raises(HTTPException) as error:
+        check_change(MenuChange(base_version="a" * 64, menus=current), current)
+    assert error.value.status_code == 409
+
+
+def test_menu_version_normalizes_price():
+    from app.services.menu_review import MenuDraft, menu_version
+
+    assert menu_version([MenuDraft(items=[{"name": "Món", "price": "25000.00"}])]) == menu_version(
+        [MenuDraft(items=[{"name": "Món", "price": 25000}])]
     )
 
-    async def request():
-        async with AsyncClient(
-            transport=ASGITransport(app=app),
-            base_url="http://test",
-        ) as client:
-            listing = await client.get(f"/owner/pois/{poi_id}/menus")
-            created_menu = await client.post(f"/owner/pois/{poi_id}/menus")
-            created = await client.post(
-                f"/owner/menus/{menu_id}/items",
-                json={"name": "Bánh mì", "price": 25000},
-            )
-            return listing, created_menu, created
 
-    listing, created_menu, created = asyncio.run(request())
-    assert listing.status_code == 200
-    assert listing.json()[0]["id"] == str(menu_id)
-    assert created_menu.status_code == 201
-    assert created_menu.json()["name"] == "Menu chính"
-    assert created.status_code == 201
-    assert created.json()["id"] == str(item_id)
+def test_menu_review_requires_login_and_verified_owner(monkeypatch):
+    app = FastAPI()
+    app.include_router(owner_menus.router)
+    app.dependency_overrides[get_db] = lambda: FakeSession()
+
+    async def scenario():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            path = f"/owner/pois/{uuid4()}/menu-draft"
+            assert (await client.get(path)).status_code == 401
+            app.dependency_overrides[auth.lay_user_hien_tai] = lambda: {
+                "role": "poi_owner",
+                "username": "pending@example.test",
+            }
+            from unittest.mock import AsyncMock
+
+            monkeypatch.setattr(
+                auth, "lay_user_theo_ten", AsyncMock(return_value={"is_poi_owner_verified": False})
+            )
+            assert (await client.get(path)).status_code == 403
+
+    asyncio.run(scenario())
+
+
+def test_poi_submission_does_not_silently_drop_menu_updates():
+    from app.routers import owner
+
+    session = FakeSession()
+    body = owner.SubmissionNhap(
+        poi_id=str(uuid4()), name="Quán", lat=10, lng=106, menu={"items": [{"name": "Món mới"}]}
+    )
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(owner.gui_submission(body, session, {"id": str(uuid4())}))
+    assert error.value.status_code == 422
+    assert not session.statements and not session.committed
+
+
+def test_owner_review_routes_are_unique():
+    from fastapi.routing import APIRoute
+
+    from app.routers import owner
+
+    routes = [
+        (route.path, method)
+        for route in owner.router.routes
+        if isinstance(route, APIRoute)
+        for method in route.methods
+    ]
+    assert ("/owner/submissions/{sid}/approve", "POST") in routes
+    assert len(routes) == len(set(routes))

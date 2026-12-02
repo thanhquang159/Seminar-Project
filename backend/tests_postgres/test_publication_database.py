@@ -14,6 +14,7 @@ from app import auth
 from app.api import pois as public_pois
 from app.postgres import engine, get_db
 from app.routers import admin_pois, localizations, owner
+from app.routers.owner_auth import lay_phien_owner
 from app.services import audio_svc, tasks
 
 
@@ -70,6 +71,7 @@ def test_publication_workflow_on_postgres(pytestconfig, monkeypatch):
                     app.dependency_overrides[get_db] = lambda: db
                     app.dependency_overrides[auth.lay_user_hien_tai] = lambda: current_user
                     app.dependency_overrides[auth.doi_owner_da_duyet] = lambda: current_user
+                    app.dependency_overrides[lay_phien_owner] = lambda: current_user
 
                     async with AsyncClient(
                         transport=ASGITransport(app=app), base_url="http://test"

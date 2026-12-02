@@ -919,6 +919,33 @@ Owner không được cập nhật trực tiếp POI của người khác.
 
 Các thay đổi cần qua quy trình submission/review theo thiết kế HTML.
 
+**Quyết định MVP về thực đơn (02/12/2026):** Menu và MenuItem là nội dung
+thuộc POI, vì vậy mọi thay đổi của Owner phải qua Admin review. Phạm vi gồm
+tạo/sửa/xóa thực đơn và món, tên, mô tả, giá, ảnh, thứ tự, trạng thái hiển thị
+và tình trạng phục vụ. Quyết định này làm rõ FR-OWN-005, FR-ADM-005 và BR-004;
+không xem quyền quản lý menu là quyền tự công khai nội dung.
+
+Owner soạn bản đề xuất tại mục Thực đơn rồi gửi vào cùng hàng đợi
+`poi_submissions`, lịch sử và thông báo hiện có. Admin có quyền `poi:approve`
+xem thực đơn trước/sau, duyệt hoặc từ chối kèm lý do. Trong lúc chờ hoặc khi
+bị từ chối, thực đơn đã duyệt vẫn giữ nguyên. Khi duyệt, toàn bộ thay đổi menu,
+trạng thái submission, thông báo và nhật ký được ghi trong cùng transaction.
+Duyệt riêng menu giữ nguyên trạng thái công khai, bản dịch và audio của POI.
+Kết quả duyệt menu không thay thế kết quả duyệt nội dung chính của POI và không
+được dùng để vượt điều kiện kiểm duyệt khi công khai POI.
+Menu đi kèm POI mới vẫn theo quy trình duyệt POI mới và công khai riêng.
+Form **Gửi quán mới** tại `/owner` có phần **Thực đơn gửi kèm (không bắt buộc)**
+để nhập tên thực đơn, mô tả, các món và giá VND. Quán đã có sử dụng trang
+**Thực đơn** tại `/owner/menu`; Admin xem và duyệt tại `/admin/approvals`.
+
+Mỗi POI có tối đa một đề xuất thực đơn đang chờ. Owner không sửa đề xuất đã
+gửi; sau khi bị từ chối có thể tải lại menu đã duyệt, chỉnh sửa và gửi đơn mới.
+Phiên bản menu phải khớp cả lúc gửi và lúc duyệt, tránh ghi đè thay đổi mới hơn.
+Owner chỉ gửi cho POI của mình và không được tự duyệt. API ghi trực tiếp menu
+của Owner ngừng sử dụng, trả HTTP 409; kể cả POI chưa công khai cũng phải review.
+Thay đổi menu của POI hiện có phải gửi ở mục Thực đơn, không ghép vào payload
+cập nhật thông tin chung của POI.
+
 FR-OWN-006: Quản lý nội dung POI
 
 Owner có thể tạo và chỉnh sửa nội dung nguồn của POI theo quyền được cấp.
@@ -1417,7 +1444,7 @@ BR-002 Owner phải được Admin phê duyệt trước khi quản lý POI.
 
 BR-003 Owner chỉ được thao tác trên POI thuộc quyền sở hữu.
 
-BR-004 POI submission của Owner phải qua kiểm duyệt trước khi công khai.
+BR-004 POI submission của Owner, bao gồm thay đổi Menu/MenuItem, phải qua kiểm duyệt trước khi áp dụng vào dữ liệu công khai.
 
 BR-005 Admin có quyền phê duyệt hoặc từ chối Owner Registration và POI
 Submission.
@@ -2327,8 +2354,9 @@ Registration gì?
 OI-09 POI Submission Owner có thể sửa submission đang Pending hay phải
 tạo submission mới?
 
-OI-10 MenuItem Phạm vi CRUD và các trường dữ liệu MenuItem cần
-xác nhận theo schema thực tế.
+OI-10 MenuItem Đã chốt cho MVP ngày 02/12/2026: Owner soạn đề xuất tạo/sửa/xóa
+menu và món theo FR-OWN-005; Admin review trước khi áp dụng. Trường dữ liệu
+gồm name, description, price, currency_code, image_url, is_available, sort_order.
 
 OI-11 Analytics Consent Cơ chế hiển thị và lưu trạng thái đồng ý cần được
 xác nhận.

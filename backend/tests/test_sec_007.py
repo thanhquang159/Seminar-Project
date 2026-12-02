@@ -8,7 +8,7 @@ của khách — và với khách khác nếu admin duyệt rồi hiển thị (
 Sự thật đã kiểm tra trong repo này:
 - Backend KHÔNG sinh HTML ở đâu cả (grep `text/html`, `HTMLResponse`, `<script`).
 - Frontend không có `dangerouslySetInnerHTML`, `innerHTML`, `setHTML`, `eval`,
-  và không render URL động vào `href`/`src` (nên `javascript:` không có chỗ đứng).
+  và URL động trong `href`/`src` phải qua bộ lọc hoặc nguồn nội bộ tin cậy.
 - Chủ quán nhập tên/mô tả qua `<input>` → React giữ nguyên chuỗi → render bằng
   `{dangChon.description}` nên React escape.
 - Vì vậy vá ở đây không phải "thêm sanitize": đó là vá mở đường cho dữ liệu
@@ -100,12 +100,21 @@ def test_ten_va_mo_ta_duoc_render_bang_text_node() -> None:
 
 
 def test_khong_render_duong_dan_dong_vao_href() -> None:
-    """`javascript:` chỉ nguy hiểm khi đi vào href/src — không có chỗ đứng là an toàn."""
+    """URL động chỉ được dùng ở biểu thức có bộ lọc hoặc nguồn nội bộ tin cậy."""
+    # Chỉ chấp nhận từng biểu thức cụ thể; không bỏ qua kiểm tra cả file.
+    safe_sinks = {
+        "admin/MenuReviewPreview.tsx": "src={layUrlAnh(item.image_url)}",
+        "admin/OwnerPoiQrCodes.tsx": "src={qrImage}",  # Ảnh do QRCode.toDataURL sinh.
+        "admin/PortalDashboard.tsx": "href={getPortalPath(role, item.key)}",  # Bảng route nội bộ.
+    }
     nghi_van: list[str] = []
     for tep in sorted(FE.joinpath("src").rglob("*.ts*")):
         if ".test." in tep.name:
             continue
         for so, dong in enumerate(tep.read_text(encoding="utf-8").splitlines(), start=1):
+            allowed = safe_sinks.get(tep.relative_to(FE / "src").as_posix())
+            if allowed:
+                dong = dong.replace(allowed, "")
             if "href={" in dong or "src={" in dong or "javascript:" in dong:
                 nghi_van.append(f"{tep.relative_to(GOC)}:{so} {dong.strip()}")
     assert nghi_van == [], nghi_van

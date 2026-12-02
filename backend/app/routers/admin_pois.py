@@ -39,7 +39,7 @@ _POI_RETURNING = """
     COALESCE(description, '') AS description,
     latitude::double precision AS lat,
     longitude::double precision AS lng,
-    category,
+    category
 """
 
 

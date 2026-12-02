@@ -121,6 +121,11 @@ def test_geo_query_uses_parameterized_postgis_distance():
 
 
 def test_owner_submission_maps_to_existing_poi_submissions_columns(monkeypatch):
+    monkeypatch.setattr(
+        owner,
+        "kiem_tra_va_bao_cao_collision",
+        AsyncMock(return_value={"kind": "none", "overlaps": []}),
+    )
     submission_id = uuid4()
     session = FakeSession(FakeResult(scalar=submission_id))
     body = owner.SubmissionNhap(
@@ -140,7 +145,11 @@ def test_owner_submission_maps_to_existing_poi_submissions_columns(monkeypatch):
     )
 
     sql, params = session.statements[0]
-    assert result == {"ok": True, "submission_id": str(submission_id)}
+    assert result == {
+        "ok": True,
+        "submission_id": str(submission_id),
+        "collision_check": {"kind": "none", "overlaps": []},
+    }
     assert "INSERT INTO poi_submissions" in sql
     assert params["submission_type"] == "create"
     snapshot = json.loads(params["content_snapshot"])
@@ -219,6 +228,11 @@ def test_owner_cannot_approve_own_registration():
 
 
 def test_submission_approval_creates_unpublished_poi_and_notification(monkeypatch):
+    monkeypatch.setattr(
+        owner,
+        "kiem_tra_va_bao_cao_collision",
+        AsyncMock(return_value={"kind": "none", "overlaps": []}),
+    )
     submission_id = uuid4()
     owner_id = uuid4()
     poi_id = uuid4()
@@ -240,7 +254,7 @@ def test_submission_approval_creates_unpublished_poi_and_notification(monkeypatc
             ]
         ),
         FakeResult(scalar=poi_id),
-        FakeResult(),
+        FakeResult(scalar=0),
         FakeResult(),
     )
     audit = AsyncMock()
@@ -255,7 +269,11 @@ def test_submission_approval_creates_unpublished_poi_and_notification(monkeypatc
     )
 
     poi_sql, poi_params = session.statements[1]
-    notification_sql, notification_params = session.statements[3]
+    notification_sql, notification_params = next(
+        (sql, params)
+        for sql, params in session.statements
+        if "INSERT INTO owner_notifications" in sql
+    )
     assert result == {"ok": True, "poi_id": str(poi_id)}
     assert "publication_status, is_active" in poi_sql
     assert "'unpublished', FALSE" in poi_sql
@@ -270,6 +288,11 @@ def test_submission_approval_creates_unpublished_poi_and_notification(monkeypatc
 
 
 def test_submission_approval_creates_menu_and_items_for_new_poi(monkeypatch):
+    monkeypatch.setattr(
+        owner,
+        "kiem_tra_va_bao_cao_collision",
+        AsyncMock(return_value={"kind": "none", "overlaps": []}),
+    )
     submission_id = uuid4()
     owner_id = uuid4()
     poi_id = uuid4()
@@ -306,7 +329,7 @@ def test_submission_approval_creates_menu_and_items_for_new_poi(monkeypatch):
         FakeResult(scalar=poi_id),
         FakeResult(scalar=menu_id),
         FakeResult(),
-        FakeResult(),
+        FakeResult(scalar=0),
         FakeResult(),
         FakeResult(),
     )

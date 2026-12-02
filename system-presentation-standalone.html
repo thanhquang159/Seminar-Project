@@ -1658,6 +1658,9 @@
                     <li>Admin duyệt → <code>is_verified=true</code> + <code>is_poi_owner_verified=true</code></li>
                     <li>Quản lý POI: <code>PUT /owner/pois/{id}</code> (chỉ quán mình)</li>
                     <li>Submissions → Admin phê duyệt mới lên app; review note dùng field chuẩn <code>admin_note</code></li>
+                    <li>Quyết định MVP 02/12/2026: thay đổi Menu/MenuItem cũng gửi submission. Owner soạn bản đề xuất tại mục Thực đơn; menu công khai giữ nguyên khi chờ duyệt hoặc bị từ chối.</li>
+                    <li>Quán mới: nhập thực đơn tùy chọn ngay trong form <code>/owner</code>. Quán đã có: mở mục Thực đơn tại <code>/owner/menu</code>. Admin xem và duyệt tại <code>/admin/approvals</code>.</li>
+                    <li>Gửi menu qua <code>POST /owner/pois/{id}/menu-submissions</code>; API ghi menu trực tiếp đã ngừng. Mỗi POI chỉ có một đơn menu chờ duyệt và phải khớp phiên bản hiện tại.</li>
                     <li>Notification bell + detail page lấy từ <code>/owner/notifications*</code></li>
                     <li>PII Encryption: CCCD mã hóa Fernet</li>
                 </ul>
@@ -1667,6 +1670,7 @@
                 <ul>
                     <li>CRUD: POIs, Users, Roles, Menus</li>
                     <li>Kiểm duyệt: Registrations, Submissions</li>
+                    <li>Duyệt thực đơn: xem trước/sau trong cùng hàng đợi POI, kiểm tra quyền sở hữu và phiên bản, áp dụng cùng transaction với thông báo và audit. Duyệt riêng menu giữ nguyên trạng thái công khai và audio POI.</li>
                     <li>Auth: <code>/admin/auth/me</code>, <code>POST /admin/auth/change-password</code></li>
                     <li>Giám sát: Analytics read models, Audit Logs, runtime observability window</li>
                     <li>SSE: Audio Tasks progress real-time</li>

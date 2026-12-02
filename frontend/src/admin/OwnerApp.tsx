@@ -359,13 +359,20 @@ export default function OwnerApp() {
       setLoi("Chỉ hỗ trợ hình ảnh JPEG, PNG hoặc WebP");
       return;
     }
-    const menuItems = monTrongThucDon
-      .filter((item) => item.name.trim() !== "")
-      .map((item) => ({
-        name: item.name.trim(),
-        description: item.description.trim(),
-        price: item.price.trim() ? Number(item.price) : null,
-      }));
+    const menuDraft = poiDangSua
+      ? []
+      : monTrongThucDon.filter(
+          (item) => item.name.trim() || item.description.trim() || item.price.trim(),
+        );
+    if (menuDraft.some((item) => !item.name.trim())) {
+      setLoi("Vui lòng nhập tên cho từng món ăn trong thực đơn");
+      return;
+    }
+    const menuItems = menuDraft.map((item) => ({
+      name: item.name.trim(),
+      description: item.description.trim(),
+      price: item.price.trim() ? Number(item.price) : null,
+    }));
     if (
       menuItems.some(
         (item) =>
@@ -858,6 +865,22 @@ export default function OwnerApp() {
               </select>
             </div>
 
+            {poiDangSua && (
+              <div className="notice notice--info">
+                <p>
+                  Thay đổi món ăn, giá hoặc tình trạng phục vụ tại mục Thực đơn.
+                  Các thay đổi sẽ được gửi riêng để Admin duyệt.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => navigateToPath(getPortalPath("owner", "menu"))}
+                >
+                  Mở quản lý thực đơn
+                </button>
+              </div>
+            )}
+
             <div className="field">
               <label className="field__label">
                 Tên quán ăn / Thương hiệu *
@@ -1016,6 +1039,98 @@ export default function OwnerApp() {
               </div>
             </div>
 
+            {!poiDangSua && (
+              <fieldset className="owner-menu-card mt" disabled={!laDaDuyet || dangGui}>
+                <legend className="card__title">Thực đơn gửi kèm (không bắt buộc)</legend>
+                <p className="muted">
+                  Thêm món ăn ngay khi đề xuất quán mới. Thực đơn được gửi cùng
+                  thông tin quán để Admin duyệt trước khi hiển thị công khai.
+                  Có thể để trống giá nếu chưa niêm yết.
+                </p>
+                <div className="field">
+                  <label className="field__label" htmlFor="owner-menu-name">Tên thực đơn</label>
+                  <input
+                    id="owner-menu-name"
+                    className="input"
+                    maxLength={200}
+                    value={tenThucDon}
+                    onChange={(event) => setTenThucDon(event.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field__label" htmlFor="owner-menu-description">Mô tả thực đơn</label>
+                  <textarea
+                    id="owner-menu-description"
+                    className="input textarea"
+                    rows={2}
+                    maxLength={5000}
+                    value={moTaThucDon}
+                    onChange={(event) => setMoTaThucDon(event.target.value)}
+                  />
+                </div>
+                {monTrongThucDon.map((item, index) => (
+                  <div className="owner-menu-item__new" key={index}>
+                    <div className="spread">
+                      <h4>Món {index + 1}</h4>
+                      <button
+                        type="button"
+                        className="btn btn--danger btn--sm"
+                        aria-label={`Xóa món ${index + 1}`}
+                        onClick={() => setMonTrongThucDon((items) => items.filter((_, i) => i !== index))}
+                      >
+                        Xóa món
+                      </button>
+                    </div>
+                    <div className="form-grid-2">
+                      <div className="field">
+                        <label className="field__label" htmlFor={`owner-menu-item-${index}-name`}>Tên món {index + 1} *</label>
+                        <input
+                          id={`owner-menu-item-${index}-name`}
+                          className="input"
+                          placeholder="Ví dụ: Ốc hương rang muối"
+                          maxLength={200}
+                          value={item.name}
+                          onChange={(event) => setMonTrongThucDon((items) => items.map((draft, i) => i === index ? { ...draft, name: event.target.value } : draft))}
+                        />
+                      </div>
+                      <div className="field">
+                        <label className="field__label" htmlFor={`owner-menu-item-${index}-price`}>Giá món {index + 1} (VND)</label>
+                        <input
+                          id={`owner-menu-item-${index}-price`}
+                          className="input"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Chưa niêm yết"
+                          value={item.price}
+                          onChange={(event) => setMonTrongThucDon((items) => items.map((draft, i) => i === index ? { ...draft, price: event.target.value } : draft))}
+                        />
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label className="field__label" htmlFor={`owner-menu-item-${index}-description`}>Mô tả món {index + 1}</label>
+                      <textarea
+                        id={`owner-menu-item-${index}-description`}
+                        className="input textarea"
+                        rows={2}
+                        maxLength={5000}
+                        value={item.description}
+                        onChange={(event) => setMonTrongThucDon((items) => items.map((draft, i) => i === index ? { ...draft, description: event.target.value } : draft))}
+                      />
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm mt"
+                  disabled={monTrongThucDon.length >= 100}
+                  onClick={() => setMonTrongThucDon((items) => [...items, { name: "", description: "", price: "" }])}
+                >
+                  Thêm món ăn
+                </button>
+              </fieldset>
+            )}
+
             <div className="button-group mt">
               <button
                 className="btn btn--primary"
@@ -1120,7 +1235,7 @@ export default function OwnerApp() {
                           <strong>{tenNoiDung}</strong>
                         </td>
                         <td>
-                          {(submission.submission_type ??
+                          {data.scope === "menu" ? "Cập nhật thực đơn" : (submission.submission_type ??
                             (submission.poi_id ? "update" : "create")) ===
                           "update"
                             ? "Cập nhật quán"

@@ -14,7 +14,8 @@ from app.services.pg_identity import resolve_user_id, user_label
 APPROVAL_SQL = """
     (EXISTS (SELECT 1 FROM poi_submissions s
              WHERE (s.poi_id = p.id OR s.content_snapshot ->> 'approved_poi_id' = p.id::text)
-               AND s.owner_id = p.owner_id AND s.status = 'approved')
+               AND s.owner_id = p.owner_id AND s.status = 'approved'
+               AND s.content_snapshot ->> 'scope' IS DISTINCT FROM 'menu')
      OR EXISTS (SELECT 1 FROM owner_notifications n
                 WHERE n.owner_id = p.owner_id AND n.reference_id = p.id
                   AND n.reference_type = 'poi'
