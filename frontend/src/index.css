@@ -3426,6 +3426,94 @@ body {
   margin: 0;
 }
 
+.owner-localization__toolbar,
+.owner-localization__comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 18px 0;
+}
+
+.owner-localization__toolbar .field {
+  margin: 0;
+}
+
+.owner-localization__comparison article,
+.owner-localization__preview {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid #edf0f6;
+  border-radius: 11px;
+  background: #fbfcfe;
+  overflow-wrap: anywhere;
+}
+
+.owner-localization__comparison h3,
+.owner-localization__preview h3 {
+  margin: 0 0 10px;
+  color: #53617a;
+  font-size: 0.8rem;
+}
+
+.owner-localization__comparison p,
+.owner-localization__preview p {
+  margin: 8px 0 0;
+  color: #68758a;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.owner-localization__comparison small {
+  display: block;
+  margin-top: 12px;
+  color: #818b9d;
+}
+
+.owner-localization__editor {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.owner-localization__editor .field {
+  margin: 0;
+}
+
+.owner-localization__privacy {
+  color: #818b9d;
+  font-size: 0.75rem;
+}
+
+.owner-localization__preview {
+  margin-top: 18px;
+}
+
+.owner-audio__player {
+  display: block;
+  max-width: 100%;
+  width: 420px;
+}
+
+.owner-audio__tasks {
+  border-top: 1px solid var(--amds-border);
+  padding-top: 20px;
+}
+
+.owner-audio__task-refresh,
+.owner-audio__task-updated {
+  color: var(--amds-text-muted);
+  font-size: 0.8rem;
+}
+
+.owner-audio__task-refresh {
+  margin: 10px 0 0;
+}
+
+.owner-audio__task-updated {
+  display: block;
+  margin-top: 8px;
+}
+
 .owner-menu-management__menus {
   display: grid;
   gap: 14px;
@@ -3754,9 +3842,16 @@ body {
   }
 
   .owner-menu-management__toolbar,
-  .owner-menu-item {
+  .owner-menu-item,
+  .owner-localization__toolbar,
+  .owner-localization__comparison {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .owner-localization__toolbar,
+  .owner-localization__comparison {
+    display: flex;
   }
 
   .owner-menu-management__toolbar .field {

@@ -41,10 +41,14 @@ Sửa `backend/.env` trước khi chạy:
 | `PII_KEY` | Fernet key để mã hóa CCCD; bắt buộc cho luồng đăng ký chủ quán |
 | `CORS_ORIGINS` | JSON array các origin frontend được phép; mặc định cho localhost:5173/4173 |
 | `AI_PROVIDER`, `AI_API_KEY`, `AI_API_URL` | Cấu hình provider AI; mặc định là mock |
+| `DEEPL_AUTH_KEY` | DeepL API key để Owner xem trước, yêu cầu dịch và lưu bản dịch POI; key Free dùng đuôi `:fx` |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Thông tin được `scripts/seed_admin.py` dùng khi tạo admin |
 
 `env_file=".env"` được đọc tương đối với thư mục hiện hành; hãy chạy lệnh
 backend từ `backend/`. Không commit `.env` hoặc chia sẻ nội dung chứa mật khẩu.
+Nếu chưa cấu hình `DEEPL_AUTH_KEY`, các thao tác xem trước và yêu cầu dịch trả
+503; quản lý bản dịch thủ công vẫn hoạt động. Nội dung POI được gửi tới DeepL
+khi Owner dùng các thao tác dịch.
 Trước khi bật đăng ký chủ quán, tạo `PII_KEY` bằng lệnh trong `.env.example`.
 Giữ khóa này ổn định và sao lưu an toàn: mất khóa sẽ không giải mã được CCCD
 đã mã hóa; không dùng chung khóa giữa các môi trường.
@@ -111,6 +115,13 @@ không cần đăng nhập; request ẩn danh được giới hạn theo IP.
   submission bị từ chối sẽ tạo thông báo cho chủ quán.
 - `POST /owner/submissions/{sid}/reject` yêu cầu quyền `poi:approve` và lý do
   từ chối.
+- `GET /owner/audio/tasks` chỉ trả tác vụ audio của POI thuộc Owner hiện tại.
+- `POST /owner/pois/{poi_id}/audio-tasks` xếp TTS cho bản dịch đã có; ngôn ngữ,
+  quyền sở hữu và tác vụ đang chạy được kiểm tra trước khi xếp hàng.
+- `POST /owner/audio/tasks/{task_id}/retry` tạo tác vụ mới chỉ khi tác vụ cũ
+  thất bại và thuộc POI của Owner hiện tại.
+- Owner có thể tạo preview MP3 qua `POST /audio/tts`; audio task hoàn tất sẽ
+  cập nhật URL phát lại trên bản dịch.
 - Menu và món ăn được quản lý qua `/owner/pois/{poi_id}/menus` và
   `/owner/menus/{menu_id}/items`; API xác định quyền sở hữu từ phiên đăng nhập.
 

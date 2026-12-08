@@ -155,8 +155,11 @@ class QuanLyTasks:
                 content = await self._noi_dung(task_id)
                 if not content:
                     raise RuntimeError("Không tìm thấy bản dịch cho tác vụ audio")
-                text_to_speak = content.get("description") or content.get("name") or ""
-                if not text_to_speak.strip():
+                text_to_speak = (
+                    (content.get("description") or "").strip()
+                    or (content.get("name") or "").strip()
+                )
+                if not text_to_speak:
                     raise RuntimeError("Bản dịch không có nội dung để tạo audio")
 
                 from app.services.audio_svc import (

@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { api, apiText } from './api'
 import PortalDashboard, { type PortalDashboardItem } from './PortalDashboard'
+import OwnerAudioManagement from './OwnerAudioManagement'
 import OwnerMenuManagement from './OwnerMenuManagement'
+import OwnerLocalizationManagement from './OwnerLocalizationManagement'
 import OwnerPoiQrCodes from './OwnerPoiQrCodes'
 import { layUrlAnh } from '../components/imageUtils'
 
 type OwnerAuthMode = 'login' | 'register'
-type OwnerDashboardTab = 'submission' | 'history' | 'places' | 'qr' | 'menu' | 'notifications'
+type OwnerDashboardTab = 'submission' | 'history' | 'places' | 'localizations' | 'audio' | 'qr' | 'menu' | 'notifications'
 
 interface OwnerSubmission {
   id: string
@@ -182,6 +184,7 @@ export default function OwnerApp() {
     } catch {
       setLoi('Gửi quán thất bại, vui lòng kiểm tra lại thông tin')
     }
+    
   }
 
   if (user === null) {
@@ -305,6 +308,16 @@ export default function OwnerApp() {
       icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0Z" /><circle cx="12" cy="10" r="3" /></svg>,
     },
     {
+      key: 'localizations',
+      label: 'Đa ngôn ngữ',
+      icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m5 8 6 6m-7 0 6-6 2-3M2 5h12M9 3v2m4 15 5-11 5 11m-8-4h6" /></svg>,
+    },
+    {
+      key: 'audio',
+      label: 'Âm thanh',
+      icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M11 5 6 9H3v6h3l5 4V5Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13" /></svg>,
+    },
+    {
       key: 'qr',
       label: 'Mã QR',
       icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3h-3zm5 0h2m-7 5h3m2-2v4" /></svg>,
@@ -330,6 +343,8 @@ export default function OwnerApp() {
         submission: 'Gửi quán mới',
         history: 'Trạng thái gửi duyệt',
         places: 'Địa điểm của tôi',
+        localizations: 'Quản lý bản dịch',
+        audio: 'Tạo và xem trước Audio',
         qr: 'Mã QR địa điểm',
         menu: 'Quản lý thực đơn',
         notifications: 'Thông báo',
@@ -340,15 +355,19 @@ export default function OwnerApp() {
           ? 'Theo dõi kết quả kiểm duyệt các nội dung bạn đã gửi.'
           : dashboardTab === 'places'
             ? 'Xem các địa điểm thuộc quyền quản lý và gửi nội dung cập nhật.'
-            : dashboardTab === 'qr'
-              ? 'Tạo mã QR dẫn đến trang khám phá của các địa điểm đã được duyệt.'
-            : dashboardTab === 'menu'
-              ? 'Thêm, chỉnh sửa món ăn và cập nhật giá trên thực đơn của quán.'
-              : 'Cập nhật tình trạng duyệt và thông tin dành cho quán của bạn.'}
+            : dashboardTab === 'localizations'
+              ? 'Xem và quản lý bản dịch POI theo ngôn ngữ đích.'
+              : dashboardTab === 'audio'
+                ? 'Tạo tác vụ TTS, nghe thử nội dung và theo dõi trạng thái audio.'
+                : dashboardTab === 'qr'
+                  ? 'Tạo mã QR dẫn đến trang khám phá của các địa điểm đã được duyệt.'
+                  : dashboardTab === 'menu'
+                    ? 'Thêm, chỉnh sửa món ăn và cập nhật giá trên thực đơn của quán.'
+                    : 'Cập nhật tình trạng duyệt và thông tin dành cho quán của bạn.'}
       activeItem={dashboardTab}
       items={navItems}
       onNavigate={(key) => {
-        if (key === 'submission' || key === 'history' || key === 'places' || key === 'qr' || key === 'menu' || key === 'notifications') setDashboardTab(key)
+        if (key === 'submission' || key === 'history' || key === 'places' || key === 'localizations' || key === 'audio' || key === 'qr' || key === 'menu' || key === 'notifications') setDashboardTab(key)
       }}
       onLogout={() => setUser(null)}
     >
@@ -557,6 +576,14 @@ export default function OwnerApp() {
 
       {dashboardTab === 'menu' && (
         <OwnerMenuManagement pois={poisCuaToi.map(({ id, name }) => ({ id, name }))} />
+      )}
+
+      {dashboardTab === 'localizations' && (
+        <OwnerLocalizationManagement pois={poisCuaToi.map(({ id, name }) => ({ id, name }))} />
+      )}
+
+      {dashboardTab === 'audio' && (
+        <OwnerAudioManagement pois={poisCuaToi.map(({ id, name }) => ({ id, name }))} />
       )}
 
       {dashboardTab === 'qr' && (

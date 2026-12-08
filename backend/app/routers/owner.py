@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,10 +18,20 @@ from app.auth import (
     bam_mat_khau,
     doi_quyen,
 )
-from app.limits import MAX_ADMIN_NOTE, MAX_MO_TA, MAX_TEN, MatKhauDangKy
+from app.limits import MAX_ADMIN_NOTE, MAX_MO_TA, MAX_TEN, MAX_TEXT_TTS, LangField, MatKhauDangKy
 from app.pii import giai_ma_pii, ma_hoa_pii
 from app.postgres import get_db
+from app.services.audio_svc import NGON_NGU_AUDIO
+from app.services.localization import ghi_log_dich, luu_ban_dich
 from app.services.pg_identity import resolve_user_id, user_label
+from app.services.ratelimit import khoa_cho, kiem_tra
+from app.services.tasks import quan_ly_tasks
+from app.services.translation_provider import (
+    DEEPL_TARGET_LANGUAGES,
+    TranslationConfigurationError,
+    TranslationProviderError,
+    translate_poi,
+)
 
 router = APIRouter(tags=["owner"])
 
@@ -47,6 +57,20 @@ class SubmissionNhap(BaseModel):
     lng: float = Field(ge=-180, le=180)
 
 
+class LocalizationYeuCau(BaseModel):
+    lang: LangField
+    name: str = Field(min_length=1, max_length=MAX_TEN)
+    description: str = Field(default="", max_length=MAX_MO_TA)
+
+
+class LocalizationPreviewYeuCau(BaseModel):
+    lang: LangField
+
+
+class AudioTaskYeuCau(BaseModel):
+    lang: LangField
+
+
 def doi_id(poi_id: str) -> UUID:
     try:
         return UUID(poi_id)
@@ -66,6 +90,24 @@ def _json_value(value: object) -> dict:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
+
+#kiểm tra quyền sở hữu POI của owner 
+async def _poi_cua_owner(db: AsyncSession, poi_id: str, user: dict) -> dict:
+    #truy vấn owner sỡ hữu poi nào
+    result = await db.execute(
+        text(
+            """
+            SELECT id, name, COALESCE(description, '') AS description
+            FROM pois
+            WHERE id = :poi_id AND owner_id = :owner_id
+            """
+        ),
+        {"poi_id": doi_id(poi_id), "owner_id": await resolve_user_id(db, user)},
+    )
+    poi = result.mappings().one_or_none()
+    if poi is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy POI")
+    return dict(poi)
 
 
 @router.post("/owner/register", summary="Đăng ký làm chủ quán")
@@ -384,6 +426,296 @@ async def pois_cua_toi(
         {"owner_id": owner_id},
     )
     return [dict(row) for row in result.mappings().all()]
+
+# API 1: GET - LẤY DANH SÁCH BẢN DỊCH POI CỦA OWNER
+@router.get("/owner/pois/{poi_id}/localizations", summary="Bản dịch POI của Owner")
+async def localizations_cua_toi(
+    poi_id: str,# ID của địa điểm cần lấy bản dịch
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauOwnerDuyet,
+) -> dict:
+    poi = await _poi_cua_owner(db, poi_id, user)
+    # Truy vấn danh sách bản dịch từ bảng poi_localizations
+    result = await db.execute(
+        text(
+            """
+            SELECT language_code AS lang,
+                   localized_name AS name,
+                   localized_description AS description,
+                   audio_url,
+                   audio_status,
+                   updated_at
+            FROM poi_localizations
+            WHERE poi_id = :poi_id
+            ORDER BY language_code
+            """
+        ),
+        {"poi_id": poi["id"]},# Truyền ID POI vào câu SQL
+    )
+    # Trả về thông tin gốc và danh sách bản dịch
+    return {
+        "poi_id": poi_id,
+        # Nội dung gốc của POI bằng tiếng Việt
+        "source": {"lang": "vi", "name": poi["name"], "description": poi["description"]},
+        "localizations": [
+            {
+                **dict(row),# Chuyển dữ liệu SQL thành dictionary
+                "updated_at": _iso(row["updated_at"]),
+            }
+            for row in result.mappings().all()
+        ],
+    }
+
+# API 2: PUT - OWNER TẠO HOẶC CẬP NHẬT BẢN DỊCH THỦ CÔNG
+@router.put("/owner/pois/{poi_id}/localizations", summary="Tạo hoặc cập nhật bản dịch POI")
+async def cap_nhat_localization_cua_toi(
+    poi_id: str,
+    body: LocalizationYeuCau,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauOwnerDuyet,
+) -> dict:
+    # Kiểm tra quyền sở hữu địa điểm
+    poi = await _poi_cua_owner(db, poi_id, user)
+    if body.lang not in DEEPL_TARGET_LANGUAGES:
+        raise HTTPException(status_code=422, detail="Ngôn ngữ đích không được hỗ trợ")
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Tên bản dịch không được để trống")
+    await kiem_tra(db, khoa_cho(request, user), "/owner/pois/localizations/save")
+    localization = await luu_ban_dich(
+        db, UUID(str(poi["id"])), body.lang, name, body.description.strip()
+    )
+    await ghi_log_dich(db, user["username"], f"poi:{poi_id}:{body.lang}:manual")
+    return localization
+
+
+@router.post(
+    "/owner/pois/{poi_id}/localizations/preview",
+    summary="Xem trước bản dịch POI",
+)
+async def xem_truoc_localization_cua_toi(
+    poi_id: str,
+    body: LocalizationPreviewYeuCau,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauOwnerDuyet,
+) -> dict:
+    if body.lang not in DEEPL_TARGET_LANGUAGES:
+        raise HTTPException(status_code=422, detail="Ngôn ngữ đích không được hỗ trợ")
+    poi = await _poi_cua_owner(db, poi_id, user)
+    await kiem_tra(db, khoa_cho(request, user), "/owner/pois/localizations/preview")
+    try:
+        translation = await translate_poi(poi["name"], poi["description"], body.lang)
+    except TranslationConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except TranslationProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    return {"poi_id": poi_id, "lang": body.lang, **translation}
+
+
+@router.post(
+    "/owner/pois/{poi_id}/localizations/translate",
+    summary="Yêu cầu dịch và lưu bản dịch POI",
+)
+async def dich_localization_cua_toi(
+    poi_id: str,
+    body: LocalizationPreviewYeuCau,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauOwnerDuyet,
+) -> dict:
+    if body.lang not in DEEPL_TARGET_LANGUAGES:
+        raise HTTPException(status_code=422, detail="Ngôn ngữ đích không được hỗ trợ")
+    poi = await _poi_cua_owner(db, poi_id, user)
+    await kiem_tra(db, khoa_cho(request, user), "/owner/pois/localizations/translate")
+    try:
+        translation = await translate_poi(poi["name"], poi["description"], body.lang)
+    except TranslationConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except TranslationProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    localization = await luu_ban_dich(
+        db,
+        UUID(str(poi["id"])),
+        body.lang,
+        translation["name"],
+        translation["description"],
+    )
+    await ghi_log_dich(db, user["username"], f"poi:{poi_id}:{body.lang}")
+    return localization
+
+
+@router.get("/owner/audio/tasks", summary="Tác vụ audio thuộc POI của Owner")
+async def audio_tasks_cua_toi(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauOwnerDuyet,
+) -> list[dict]:
+    owner_id = await resolve_user_id(db, user)
+    result = await db.execute(
+        text(
+            """
+            SELECT t.id::text AS task_id,
+                   t.poi_id::text AS poi_id,
+                   p.name AS poi_name,
+                   t.language_code AS lang,
+                   t.task_status AS db_status,
+                   t.progress_percent AS progress,
+                   t.error_message AS loi,
+                   t.updated_at
+            FROM audio_tasks AS t
+            JOIN pois AS p ON p.id = t.poi_id
+            WHERE p.owner_id = :owner_id
+            ORDER BY t.updated_at DESC, t.created_at DESC
+            LIMIT 100
+            """
+        ),
+        {"owner_id": owner_id},
+    )
+    trang_thai = {
+        "queued": "queued",
+        "processing": "running",
+        "completed": "done",
+        "failed": "error",
+        "cancelled": "canceled",
+        "paused": "paused",
+    }
+    tasks = []
+    for row in result.mappings().all():
+        task = dict(row)
+        task["task_id"] = UUID(task["task_id"]).hex
+        db_status = task.pop("db_status")
+        task["status"] = trang_thai.get(db_status, db_status)
+        task["updated_at"] = _iso(task["updated_at"])
+        tasks.append(task)
+    return tasks
+
+
+@router.post("/owner/pois/{poi_id}/audio-tasks", summary="Tạo tác vụ TTS cho POI")
+async def tao_audio_task_cua_toi(
+    poi_id: str,
+    body: AudioTaskYeuCau,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauOwnerDuyet,
+) -> dict:
+    if body.lang not in NGON_NGU_AUDIO:
+        raise HTTPException(status_code=422, detail="Ngôn ngữ TTS không được hỗ trợ")
+    poi = await _poi_cua_owner(db, poi_id, user)
+    result = await db.execute(
+        text(
+            """
+            SELECT localized_name AS name,
+                   COALESCE(localized_description, '') AS description,
+                   audio_url,
+                   EXISTS (
+                       SELECT 1
+                       FROM audio_tasks AS t
+                       WHERE t.poi_id = l.poi_id
+                         AND t.language_code = l.language_code
+                         AND t.task_status IN ('queued', 'processing', 'paused')
+                   ) AS has_active_task
+            FROM poi_localizations AS l
+            WHERE l.poi_id = :poi_id AND l.language_code = :lang
+            """
+        ),
+        {"poi_id": poi["id"], "lang": body.lang},
+    )
+    localization = result.mappings().one_or_none()
+    if localization is None:
+        raise HTTPException(status_code=409, detail="Hãy tạo bản dịch trước khi tạo audio")
+    text_to_speak = (
+        (localization["description"] or "").strip()
+        or (localization["name"] or "").strip()
+    )
+    if not text_to_speak:
+        raise HTTPException(status_code=422, detail="Nội dung bản dịch đang trống")
+    if len(text_to_speak) > MAX_TEXT_TTS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Nội dung TTS không được vượt quá {MAX_TEXT_TTS} ký tự",
+        )
+    if localization["audio_url"]:
+        raise HTTPException(status_code=409, detail="Bản dịch đã có audio")
+    if localization["has_active_task"]:
+        raise HTTPException(status_code=409, detail="Tác vụ audio cho ngôn ngữ này đang chạy")
+
+    await kiem_tra(db, khoa_cho(request, user), "/owner/audio/tasks/create")
+    try:
+        task_id = await quan_ly_tasks.xep_viec(str(poi["id"]), body.lang)
+    except LookupError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return {"task_id": task_id, "poi_id": poi_id, "lang": body.lang, "status": "queued"}
+
+
+@router.post("/owner/audio/tasks/{task_id}/retry", summary="Thử lại tác vụ TTS thất bại")
+async def thu_lai_audio_task_cua_toi(
+    task_id: str,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: dict = YeuCauOwnerDuyet,
+) -> dict:
+    task_uuid = doi_id(task_id)
+    owner_id = await resolve_user_id(db, user)
+    result = await db.execute(
+        text(
+            """
+            SELECT t.poi_id::text AS poi_id,
+                   t.language_code AS lang,
+                   t.task_status AS db_status,
+                   l.localized_name AS name,
+                   COALESCE(l.localized_description, '') AS description,
+                   l.audio_url,
+                   EXISTS (
+                       SELECT 1
+                       FROM audio_tasks AS active
+                       WHERE active.poi_id = t.poi_id
+                         AND active.language_code = t.language_code
+                         AND active.task_status IN ('queued', 'processing', 'paused')
+                   ) AS has_active_task
+            FROM audio_tasks AS t
+            JOIN pois AS p ON p.id = t.poi_id
+            LEFT JOIN poi_localizations AS l
+                ON l.poi_id = t.poi_id AND l.language_code = t.language_code
+            WHERE t.id = :task_id AND p.owner_id = :owner_id
+            """
+        ),
+        {"task_id": task_uuid, "owner_id": owner_id},
+    )
+    task = result.mappings().one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ audio")
+    if task["db_status"] != "failed":
+        raise HTTPException(status_code=409, detail="Chỉ có thể thử lại tác vụ bị lỗi")
+    if task["lang"] not in NGON_NGU_AUDIO:
+        raise HTTPException(status_code=409, detail="Ngôn ngữ TTS của tác vụ không còn được hỗ trợ")
+    if task["name"] is None:
+        raise HTTPException(status_code=409, detail="Không tìm thấy nội dung bản dịch để thử lại")
+    text_to_speak = (task["description"] or "").strip() or (task["name"] or "").strip()
+    if not text_to_speak:
+        raise HTTPException(status_code=422, detail="Nội dung bản dịch đang trống")
+    if len(text_to_speak) > MAX_TEXT_TTS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Nội dung TTS không được vượt quá {MAX_TEXT_TTS} ký tự",
+        )
+    if task["audio_url"]:
+        raise HTTPException(status_code=409, detail="Bản dịch đã có audio")
+    if task["has_active_task"]:
+        raise HTTPException(status_code=409, detail="Đã có tác vụ audio khác đang chạy")
+
+    await kiem_tra(db, khoa_cho(request, user), "/owner/audio/tasks/retry")
+    try:
+        retry_id = await quan_ly_tasks.xep_viec(task["poi_id"], task["lang"])
+    except LookupError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return {
+        "task_id": retry_id,
+        "previous_task_id": task_uuid.hex,
+        "poi_id": task["poi_id"],
+        "lang": task["lang"],
+        "status": "queued",
+    }
 
 
 @router.get("/owner/submissions/mine", summary="Submission của tôi")
