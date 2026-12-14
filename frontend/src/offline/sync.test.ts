@@ -16,7 +16,7 @@ vi.mock('./idb', () => idb)
 import { dongBo, gopDelta } from './sync'
 
 const poi = (id: string, name: string): Poi => ({
-  id, name, description: '', lat: 0, lng: 0, trigger_radius: 30, audio_priority: 0,
+  id, name, description: '', address_line: '', lat: 0, lng: 0, trigger_radius: 30, audio_priority: 0,
   lang: 'vi', is_fallback: false, audio_url: null,
 })
 
@@ -42,6 +42,28 @@ describe('gopDelta', () => {
 })
 
 describe('dongBo', () => {
+  it('refreshes cached POIs created before address_line was part of the payload', async () => {
+    const snapshot = [{ ...poi('demo-1', 'Bếp Nhà'), address_line: 'Khu vực Vĩnh Hội' }]
+    const cachedWithoutAddress = poi('demo-1', 'Bếp Nhà')
+    delete cachedWithoutAddress.address_line
+    idb.docPois.mockResolvedValue({ pois: [cachedWithoutAddress], version: 20 })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ version: 30, sync_cursor: 30, pois: snapshot }), {
+          status: 200,
+        }),
+      ),
+    )
+
+    const result = await dongBo('vi')
+
+    expect(result).toEqual({ pois: snapshot, tuMang: true })
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/poi/load-all?lang=vi'))
+    expect(idb.luuPois).toHaveBeenCalledWith('vi', snapshot, 30)
+  })
+
   it('thay snapshot VI bị lẫn EN dù cursor không đổi', async () => {
     const fixed = [poi('oc-to', 'Ốc Tô')]
     idb.docPois.mockResolvedValue({ pois: [{ ...poi('oc-to', 'Snail Bowl'), lang: 'en', is_fallback: true }], version: 20 })

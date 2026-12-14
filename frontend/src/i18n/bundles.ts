@@ -6,6 +6,39 @@ const API_GOC = API_BASE_URL
 type UiBundle = Record<string, string>
 type Translator = (khoa: string, thamSo?: Record<string, string | number>) => string
 
+const NHAN_UI_MOI: Record<string, Record<string, string>> = {
+  vi: {
+    poi_address_label: 'Địa chỉ',
+    poi_directions: 'Chỉ đường',
+    map_your_location: 'Vị trí của bạn',
+    map_location_loading: 'Đang lấy vị trí…',
+  },
+  en: {
+    poi_address_label: 'Address',
+    poi_directions: 'Get directions',
+    map_your_location: 'Your location',
+    map_location_loading: 'Getting location…',
+  },
+  zh: {
+    poi_address_label: '地址',
+    poi_directions: '获取路线',
+    map_your_location: '您的位置',
+    map_location_loading: '正在获取位置…',
+  },
+  ja: {
+    poi_address_label: '住所',
+    poi_directions: '道順を表示',
+    map_your_location: '現在地',
+    map_location_loading: '位置情報を取得中…',
+  },
+  ko: {
+    poi_address_label: '주소',
+    poi_directions: '길찾기',
+    map_your_location: '내 위치',
+    map_location_loading: '위치를 가져오는 중…',
+  },
+}
+
 const boNhoBundle = new Map<string, UiBundle>()
 const dangTaiBundle = new Map<string, Promise<UiBundle>>()
 
@@ -117,7 +150,7 @@ export function useUiBundle(locale: string): { t: Translator; sanSang: boolean }
           ? bundleState.bundle
           : boNhoBundle.get(locale) ?? {}
       return (khoa, thamSo) => {
-        let chuoi = bundle[khoa] ?? khoa
+        let chuoi = bundle[khoa] ?? NHAN_UI_MOI[locale]?.[khoa] ?? khoa
         if (thamSo !== undefined) {
           chuoi = chuoi.replace(/\{(\w+)\}/g, (placeholder, ten: string) =>
             Object.hasOwn(thamSo, ten) ? String(thamSo[ten]) : placeholder,

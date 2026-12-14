@@ -8,6 +8,7 @@ export interface Poi {
   id: string
   name: string
   description: string
+  address_line?: string | null
   category?: string
   lat: number
   lng: number

@@ -109,6 +109,13 @@ export function PoiList({ pois, selectedId, onChon }: DanhSachProps) {
 
                   <p className="poi-card__desc">{poi.description}</p>
 
+                  {poi.address_line?.trim() && (
+                    <p className="poi-card__address">
+                      <LocationPinIcon />
+                      <span>{poi.address_line}</span>
+                    </p>
+                  )}
+
                   <div className="poi-card__meta">
                     <span className="poi-card__tag">
                       <LocationPinIcon />
@@ -179,7 +186,21 @@ export function PoiDetail({ poi, onNghe, onDong }: ChiTietProps) {
               {t('image_count_real', { count: poi.images.length })}
             </span>
           )}
+          <a
+            className="btn btn--secondary btn--sm"
+            href={`https://www.google.com/maps/dir/?api=1&destination=${poi.lat},${poi.lng}&travelmode=walking`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {t('poi_directions')}
+          </a>
         </div>
+        {poi.address_line?.trim() && (
+          <p className="poi-detail__address">
+            <LocationPinIcon />
+            <span>{t('poi_address_label')}: {poi.address_line}</span>
+          </p>
+        )}
       </div>
 
       <div className="poi-detail__body mt">

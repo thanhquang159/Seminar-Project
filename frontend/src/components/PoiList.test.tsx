@@ -16,6 +16,7 @@ const POI: Poi = {
   id: 'p1',
   name: DE_TAN_CONG,
   description: 'Mô tả <b>đậm</b> & "nháy" <script>alert(1)</script>',
+  address_line: '12 Đường Vĩnh Khánh, Quận 4',
   lat: 10.7569,
   lng: 106.7641,
   trigger_radius: 30,
@@ -63,11 +64,40 @@ describe('OWN-005 — nội dung chủ quán không được thành mã chạy �
     expect(dom.textContent).toContain('Mô tả')
   })
 
+  it('hiển thị địa chỉ trong thẻ danh sách và chi tiết POI', () => {
+    const list = render(<PoiList pois={[POI]} onChon={() => {}} />)
+    expect(list.querySelector('.poi-card__address')?.textContent).toContain(POI.address_line)
+    act(() => root!.unmount())
+    root = null
+    list.remove()
+    goc = null
+
+    const detail = render(<PoiDetail poi={POI} onNghe={() => {}} />)
+    expect(detail.querySelector('.poi-detail__address')?.textContent).toContain(POI.address_line)
+  })
+
+  it('ẩn dòng địa chỉ khi POI chưa có địa chỉ', () => {
+    const poiWithoutAddress = { ...POI, address_line: '' }
+    const dom = render(<PoiDetail poi={poiWithoutAddress} onNghe={() => {}} />)
+    expect(dom.querySelector('.poi-detail__address')).toBeNull()
+  })
+
   it('đặt nút nghe cùng hàng với tiêu đề giới thiệu', () => {
     const dom = render(<PoiDetail poi={POI} onNghe={() => {}} />)
     const hangTieuDe = dom.querySelector('.poi-detail__intro-heading-row')
     expect(hangTieuDe?.querySelector('h4')).not.toBeNull()
     expect(hangTieuDe?.querySelector('button')?.textContent).toContain('audio_listen')
+  })
+
+  it('mở Google Maps chỉ đường tới đúng tọa độ POI trong tab mới', () => {
+    const dom = render(<PoiDetail poi={POI} onNghe={() => {}} />)
+    const link = dom.querySelector<HTMLAnchorElement>('.poi-detail__badges a')
+    expect(link?.textContent).not.toBe('')
+    expect(link?.href).toBe(
+      'https://www.google.com/maps/dir/?api=1&destination=10.7569,106.7641&travelmode=walking',
+    )
+    expect(link?.target).toBe('_blank')
+    expect(link?.rel).toBe('noopener noreferrer')
   })
 
   it('mô tả dài 20.000 ký tự không làm treo render', () => {

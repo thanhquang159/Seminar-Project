@@ -109,6 +109,12 @@ export async function dongBo(
       return { pois: await taiToanBo(lang), tuMang: true }
     }
 
+    // Older offline snapshots predate the public address field. Refresh once
+    // so the address is populated without requiring a server-side data change.
+    if (banCu?.pois.some((p) => typeof p.address_line !== 'string')) {
+      return { pois: await taiToanBo(lang), tuMang: true }
+    }
+
     if (banCu !== null) {
       const response = await fetch(`${API_GOC}/poi/count`)
       if (!response.ok) {

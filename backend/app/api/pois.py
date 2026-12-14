@@ -18,6 +18,7 @@ _POI_FIELDS = """
     p.id::text AS id,
     COALESCE(loc.localized_name, p.name) AS name,
     COALESCE(loc.localized_description, p.description, '') AS description,
+    COALESCE(p.address_line, '') AS address_line,
     p.latitude::double precision AS lat,
     p.longitude::double precision AS lng,
     p.trigger_radius_m AS trigger_radius,

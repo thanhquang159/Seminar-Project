@@ -21,6 +21,11 @@ function BundleText({ locale = 'en' }: { locale?: string }) {
   return <span>{sanSang ? t('place_count', { count: 3 }) : 'loading'}</span>
 }
 
+function BundleLabels() {
+  const { t } = useUiBundle('vi')
+  return <span>{[t('poi_directions'), t('map_your_location'), t('map_location_loading')].join('|')}</span>
+}
+
 let container: HTMLDivElement
 let root: Root
 
@@ -80,5 +85,17 @@ describe('UI language bundles', () => {
 
     expect(container.textContent).toBe('3 cached places')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('uses local labels when the offline bundle predates the new map actions', async () => {
+    idb.docUiBundle.mockResolvedValue({ translations: {} })
+    vi.stubGlobal('fetch', vi.fn())
+
+    await act(async () => {
+      root.render(<BundleLabels />)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(container.textContent).toBe('Chỉ đường|Vị trí của bạn|Đang lấy vị trí…')
   })
 })

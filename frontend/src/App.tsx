@@ -564,6 +564,7 @@ function MainApp() {
                     pois={pois}
                     selectedId={selectedId}
                     onSelect={chonPoi}
+                    viTri={viTri}
                     stylePack={(pack.cheDo === 'offline' || (pack.cheDo === 'hybrid' && pack.tamOffline)) ? pack.stylePack : null}
                   />
                 </div>

@@ -59,6 +59,7 @@ def test_vietnamese_source_is_not_replaced_by_english(pytestconfig):
                             def check_vi(item, audio=None):
                                 assert item["name"] == "Ốc Tô kiểm thử"
                                 assert item["description"] == "Quán ốc lâu đời, giá cả bình dân"
+                                assert item["address_line"] == "Test"
                                 assert item["lang"] == "vi"
                                 assert item["is_fallback"] is False
                                 assert item["audio_url"] == audio

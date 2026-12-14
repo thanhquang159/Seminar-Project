@@ -65,6 +65,7 @@ def test_list_pois_uses_postgres_response_shape():
                 "id": poi_id,
                 "name": "Quán ăn",
                 "description": "Món địa phương",
+                "address_line": "12 Đường Vĩnh Khánh",
                 "lat": 10.76,
                 "lng": 106.70,
                 "trigger_radius": 30,
@@ -85,6 +86,8 @@ def test_list_pois_uses_postgres_response_shape():
     assert response.status_code == 200
     assert response.json()[0]["id"] == poi_id
     assert response.json()[0]["name"] == "Quán ăn"
+    assert response.json()[0]["address_line"] == "12 Đường Vĩnh Khánh"
+    assert "COALESCE(p.address_line, '') AS address_line" in session.statements[0][0]
     assert "FROM pois AS p" in session.statements[0][0]
     assert "p.publication_status = 'published'" in session.statements[0][0]
 
